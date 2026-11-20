@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+*.egg-info/
+
+# ROMs and emulator states (never commit)
+*.sfc
+*.smc
+*.state
+roms/
+
+# Data, recordings, checkpoints
+data/
+recordings/
+checkpoints/
+runs/
+wandb/
+*.pt
+*.pth
+*.ckpt
+*.npz
+*.mp4
