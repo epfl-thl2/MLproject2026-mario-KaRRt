@@ -1,0 +1,67 @@
+# Label generator
+
+*Implements §4 of the [technical assessment](01_technical_assessment.md#4-label-design-for-anticipation). Code: `smk/reference.py`, `smk/labels.py`, `scripts/make_reference.py`, `scripts/make_labels.py`. Tests: `tests/test_labels.py`.*
+
+Labels are computed **from RAM only** (privileged information). The model will only see pixels, so these labels are the "teacher" and do not depend on who was driving.
+
+```bash
+.venv/bin/python scripts/make_reference.py --state MarioCircuit1.TimeTrial   # once per track -> references/
+.venv/bin/python scripts/make_labels.py data/raw --plot                      # -> data/labels/ (+ QA figures)
+.venv/bin/python -m pytest tests
+```
+
+## 1. Reference line (one per track)
+
+![Mario Circuit 1 reference](../references/MarioCircuit1.png)
+
+- **Source:** one lap driven by the RAM autopilot (`smk/autopilot.py`, settings tuned to stay on road: 99.8 % of the lap on road surfaces). A clean human lap can be used instead (`--episode … --lap N`).
+- **Quality gate:** a lap with < 95 % of frames on road is rejected, so a corner-cutting or crashing lap cannot become the reference.
+- **Processing:** resampled every 0.5 tiles, Gaussian-smoothed (σ = 3 tiles) as a closed loop. Arc length `s` starts at the start line and increases in the driving direction.
+- **It is a driving line, not the geometric centre of the road** — it takes the inside of corners. An attempt to centre it on the road failed at hairpins (the point order folds back on itself), so it was dropped.
+- **Turn events:** regions where the line's heading changes by > 10° over an 8-tile window, same-direction regions < 4 tiles apart merged, turns < 20° in total dropped. Mario Circuit 1 → 7 turns (5 left, 2 right; from a gentle 23° bend to a 145° hairpin).
+- Reference files are small and deterministic, so they are committed in `references/`.
+
+## 2. Per-frame labels
+
+Units: tiles (1 tile = 8 px; the kart is ~1 tile wide), radians, seconds. Sign: **+ = right / clockwise, − = left**. Geometry labels are `NaN` outside a race (menus).
+
+| Label | Definition | Use |
+|---|---|---|
+| `s` | Arc length of the kart's projection onto the reference line | progress; split/analysis |
+| `lateral_offset` | Signed distance to the line (+ = kart is right of the line) | "drifting left/right" |
+| `heading_error` | Kart heading − line heading, wrapped to ±π | misalignment, spins |
+| `wrong_way` | \|heading_error\| > 120° or RAM turned-around bit | "wrong way!" |
+| `turn_ahead_{8,16,32}` | Line heading at `s + d` − line heading at `s` | **main target**: what the track does ahead |
+| `turn_class_{8,16,32}` | `turn_ahead` → straight (< 15°) / left / right (15–60°) / sharp left / sharp right (≥ 60°) | classification head |
+| `steer_needed_{8,16,32}` | Line heading at `s + d` − **kart** heading | what the player must do now, also when off the line |
+| `next_turn_dist`, `next_turn_dir`, `next_turn_angle` | Distance along the line to the start of the next turn **whose start is ahead** (while inside a turn: the following one), its direction and total angle | anticipation |
+| `in_turn` | Currently inside a turn event | |
+| `speed` | Ground speed from RAM positions (tiles/s, 15-frame average) | |
+| `time_to_turn` | `next_turn_dist / speed` (capped at 99 s; 99 when stopped) | |
+| `turn_warning` | `1 s ≤ time_to_turn ≤ 3 s` | **event target**: "turn coming", fired in time to react |
+| `surface_cat` | Road / off-road / hazard, from the RAM surface byte | |
+| `road_margin` | Distance to the nearest non-road tile (> 0 on road, < 0 off road) | "approaching the edge" |
+| `act_steer`, `act_accel`, `act_brake`, `act_hop` | Player's buttons (steer −1/0/+1) | behaviour-cloning head |
+| `racing`, `flags` | In a race; player's "do not learn" flag (Tab) | masks |
+
+**Projection with continuity.** Each frame is matched to the nearest line point within ±30 tiles of the previous match, unless a point elsewhere is ≥ 4 tiles closer (shortcuts, resets). This prevents jumping between parts of the track that are close on the map. Progress `s` is monotonic for > 98 % of moving frames on a clean lap (tested).
+
+**Why "next turn whose start is ahead".** The first version reported the turn you are *in* as the next turn. On back-to-back turns (Mario Circuit 1 has a left followed 4 tiles later by a right) the second turn then never received a warning — caught by the tests. Copilot-wise, "after this left, a right" is exactly what should be said.
+
+## 3. Checks
+
+**Automated** (`tests/test_labels.py`, on a fresh autopilot run): median \|offset\| < 1.5 tiles and \|heading error\| < 10° on a clean lap; no wrong-way frames; progress monotonic; a `turn_warning` in the 4 s before every turn entry; turn classes and wrap-around at the start line on synthetic cases.
+
+**Visual** (`make_labels.py --plot`): example on Kenza's first (messy) run —
+
+- offset and heading error ≈ 0 while following the line, large during the loops in the infield (heading error flips ±π while spinning);
+- the 1–3 s warning windows sit just before turns;
+- turn class 16 tiles ahead: 35 % straight, 39 % left, 13 % right, 13 % sharp (Mario Circuit 1 is mostly left-handed — class imbalance to keep in mind, and a reason to add tracks or mirror-augment).
+
+## 4. Known limitations / next steps
+
+- Labels refer to the **nearest** point on the line. Far off the line (\|offset\| ≳ 10 tiles, e.g. on the grass infield) "the turn ahead" is ambiguous; `steer_needed_*` and `road_margin` are the meaningful labels there.
+- `turn_warning` is true for ~28 % of racing frames on this short, twisty track. Deciding *what to say* and *when* (cool-downs, priorities) belongs to the guidance layer, not the labels.
+- Distance horizons (8/16/32 tiles) and thresholds (15°/60°, 1–3 s window) are first guesses in `smk/labels.py`; revisit once we measure human reaction and TTS latency.
+- **Perception→action lag analysis** (§4.5 of the assessment) needs more human data; the BC targets are stored unshifted so the lag can be chosen at training time.
+- Only Mario Circuit 1 has a reference so far; each new track needs a start state + `make_reference.py`. Some tracks have pits/jumps (Lakitu respawns): projection handles jumps via the far-match rule, but this is untested.

@@ -8,6 +8,7 @@ A real-time audio copilot that helps blind players play Super Mario Kart (SNES):
 
 - [Technical assessment & plan](docs/01_technical_assessment.md) — prior work (MariFlow, TensorKart), emulator choice, architecture, label design, evaluation, roadmap.
 - [Emulator go/no-go check](docs/02_emulator_check.md) — results on Apple Silicon, verified RAM map, setup instructions.
+- [Label generator](docs/03_labels.md) — reference lines, per-frame anticipation labels, checks.
 
 ## Setup
 
@@ -55,8 +56,11 @@ Episodes go to `data/raw/<player>/<state>/<timestamp>.npz` + `.json` (git-ignore
 ## Layout
 
 - `integration/SuperMarioKart-Snes-v0/` — our stable-retro game integration (RAM variables, ROM hash).
-- `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`).
+- `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`), track surfaces (`track.py`), RAM autopilot (`autopilot.py`), reference lines (`reference.py`), labels (`labels.py`).
 - `scripts/record.py`, `scripts/rerender.py` — keyboard recorder and frame regeneration.
+- `scripts/make_reference.py`, `scripts/make_labels.py` — reference line per track, labels per episode.
+- `references/` — committed reference lines (one per track).
+- `tests/` — `python -m pytest tests`.
 - `scripts/emulator_check/` — go/no-go scripts: render check, menu navigation, RAM check, lap record/replay, label sanity.
 - `docs/` — design notes and results.
 
