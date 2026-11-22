@@ -1,0 +1,8 @@
+# Python 3.12. stable-retro must be built from source on Apple Silicon:
+# the PyPI wheel (1.0.1) boots SNES games to a frozen black screen.
+stable-retro @ git+https://github.com/Farama-Foundation/stable-retro.git@817bb84ca394d82ac2cc5b490fa9f707c1f822b2
+gymnasium==1.4.0
+numpy==2.5.5
+pillow==13.0.0
+matplotlib==3.11.2
+pygame==2.6.1

@@ -1,0 +1,14 @@
+{
+  "info": {
+    "kart_x":        {"address": 8257672, "type": "<i2"},
+    "kart_y":        {"address": 8257676, "type": "<i2"},
+    "direction":     {"address": 8261675, "type": "|u1"},
+    "speed":         {"address": 8261866, "type": "<i2"},
+    "lap_raw":       {"address": 8261825, "type": "|u1"},
+    "surface":       {"address": 8261806, "type": "|u1"},
+    "course":        {"address": 8257828, "type": "|u1"},
+    "game_mode":     {"address": 8257717, "type": "|u1"},
+    "turned_around": {"address": 8257803, "type": "|u1"},
+    "item_box":      {"address": 8260976, "type": "|u1"}
+  }
+}
