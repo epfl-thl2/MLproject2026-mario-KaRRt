@@ -20,6 +20,10 @@ Per-frame masks (True = use the frame for that group of targets):
 Tab-flagged frames are kept for the geometry targets: their labels are correct and they are the
 off-course situations the copilot must handle. They are only excluded from behaviour cloning.
 
+By default the HUD band at the top of the frame (lap counter + race timer) is blacked out, so a
+model cannot read its position in the lap from the timer, and the stationary countdown frames at
+the start of a run are not used as samples.
+
 Masked targets are set to ``IGNORE`` (class targets, = PyTorch's default ``ignore_index``) or NaN
 (float targets). See docs/04_dataset.md.
 
@@ -52,6 +56,9 @@ IGNORE = -100                                   # torch.nn.CrossEntropyLoss defa
 DEFAULT_STRIDE = 4                              # 60 Hz / 4 = 15 Hz
 DEFAULT_FACTOR = 2                              # 112 x 256 -> 56 x 128
 DEFAULT_MAX_OFFSET = 10.0                       # tiles
+HUD_ROWS = 24          # full-resolution rows 0-23: lap counter + timer (rows 4-22, columns 146-240).
+                       # The whole band is blacked out, not just the box, so mirroring does not move it.
+START_SPEED = 0.5      # tiles/s: samples start once the kart first exceeds this speed
 
 
 def _mirror_permutation(names):
@@ -141,6 +148,15 @@ def downsample(frames: np.ndarray, factor: int, chunk: int = 256) -> np.ndarray:
     return out
 
 
+def black_out_hud(frames: np.ndarray, rows: int = HUD_ROWS) -> np.ndarray:
+    """Set the top ``rows`` rows of full-resolution (N, H, W, C) frames to black, in place.
+
+    Returns ``frames`` for convenience.
+    """
+    frames[:, :rows] = 0
+    return frames
+
+
 def _check_label_meta(files: RunFiles) -> None:
     meta_path = files.labels.with_suffix(".json")
     if not meta_path.exists():
@@ -165,17 +181,29 @@ def _clean_lap_mask(files: RunFiles, racing60: np.ndarray, on_road60: np.ndarray
 
 
 def load_run(files: RunFiles, factor: int = DEFAULT_FACTOR, max_offset: float = DEFAULT_MAX_OFFSET,
-             min_lap_on_road: float | None = None) -> Run:
-    """Load one run: frames downsampled by ``factor`` and targets at the frame times."""
+             min_lap_on_road: float | None = None, mask_hud: bool = True,
+             drop_start_idle: bool = True) -> Run:
+    """Load one run: frames downsampled by ``factor`` and targets at the frame times.
+
+    ``mask_hud=True`` blacks out the HUD band (lap counter + timer) before downsampling.
+    ``drop_start_idle=True`` removes the frames before the kart first moves (countdown) from the
+    samples; they can still appear as older frames in a stack.
+    """
     _check_label_meta(files)
     with np.load(files.frames) as fz:
         idx = fz["frame_idx"].astype(np.int64)
-        frames = downsample(fz["frames"], factor)
+        frames = fz["frames"]                     # freshly loaded array: safe to modify in place
+        if mask_hud:
+            black_out_hud(frames)
+        frames = downsample(frames, factor)
     with np.load(files.labels) as lz:
         lab60 = {k: lz[k] for k in lz.files}
     at = {k: v[idx] for k, v in lab60.items()}
 
     valid = at["racing"].astype(bool)
+    if drop_start_idle:
+        moving = np.flatnonzero(valid & (np.nan_to_num(at["speed"]) > START_SPEED))
+        valid[:moving[0] if len(moving) else len(valid)] = False
     offset = np.abs(np.nan_to_num(at["lateral_offset"], nan=np.inf))
     geo = valid & (offset <= max_offset)
     bc = valid & ~at["flags"].astype(bool)
@@ -211,13 +239,28 @@ def load_runs(files: list[RunFiles] | None = None, **kwargs) -> list[Run]:
 
 # --------------------------------------------------------------------------- splits
 
-def split_by_run(runs: list[Run], val_fraction: float = 0.2, seed: int = 0) -> tuple[list[Run], list[Run]]:
-    """Random split of whole runs. Never split individual frames: neighbours are near-copies."""
+def split_by_run(runs: list[Run], val_fraction: float = 0.2, seed: int = 0,
+                 val_names=None) -> tuple[list[Run], list[Run]]:
+    """Split whole runs into (train, val). Never split individual frames: neighbours are near-copies.
+
+    With ``val_names`` the validation runs are exactly those names (unknown names raise), so the
+    validation set can be chosen to contain the hard scenarios; otherwise ``val_fraction`` of the
+    runs is drawn at random with ``seed``.
+    """
     if len(runs) < 2:
         raise ValueError("need at least 2 runs to split")
-    order = np.random.default_rng(seed).permutation(len(runs))
-    n_val = min(len(runs) - 1, max(1, round(val_fraction * len(runs))))
-    val_ids = set(order[:n_val].tolist())
+    names = [r.name for r in runs]
+    if val_names is not None:
+        unknown = sorted(set(val_names) - set(names))
+        if unknown:
+            raise ValueError(f"unknown validation runs: {unknown}")
+        val_ids = {i for i, n in enumerate(names) if n in set(val_names)}
+        if not val_ids or len(val_ids) == len(runs):
+            raise ValueError("val_names must select at least one run and leave at least one for training")
+    else:
+        order = np.random.default_rng(seed).permutation(len(runs))
+        n_val = min(len(runs) - 1, max(1, round(val_fraction * len(runs))))
+        val_ids = set(order[:n_val].tolist())
     return ([r for i, r in enumerate(runs) if i not in val_ids],
             [r for i, r in enumerate(runs) if i in val_ids])
 
