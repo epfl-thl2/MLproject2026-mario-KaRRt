@@ -2,6 +2,7 @@
 
     .venv/bin/python scripts/check_dataset.py
     .venv/bin/python scripts/check_dataset.py --factor 2 --max-offset 10 --samples 8
+    .venv/bin/python scripts/check_dataset.py --val-runs 20261124-153813 20261124-200855
 
 Prints a per-run table (samples, Tab-flagged frames, mean signed offset from the reference line,
 ...), dataset sizes for a run-level train/val split, class balance and class weights. Saves
@@ -74,12 +75,18 @@ def main():
     p.add_argument("--factor", type=int, default=DEFAULT_FACTOR, help="downsampling factor")
     p.add_argument("--max-offset", type=float, default=DEFAULT_MAX_OFFSET,
                    help="tiles from the line beyond which geometry targets are ignored")
+    p.add_argument("--val-runs", nargs="+", metavar="RUN",
+                   help="validation run names (default: 20%% of the runs at random)")
+    p.add_argument("--no-mask-hud", action="store_true", help="keep the HUD band (lap counter + timer)")
+    p.add_argument("--keep-countdown", action="store_true",
+                   help="keep the stationary frames before the kart first moves")
     p.add_argument("--samples", type=int, default=8, help="rows in samples.png")
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
-    runs = load_runs(find_runs(), factor=args.factor, max_offset=args.max_offset)
+    runs = load_runs(find_runs(), factor=args.factor, max_offset=args.max_offset,
+                     mask_hud=not args.no_mask_hud, drop_start_idle=not args.keep_countdown)
     if not runs:
         raise SystemExit("no runs with frames and labels under data/: run make_labels.py and rerender.py")
 
@@ -88,7 +95,7 @@ def main():
     print(per_run_table(runs), "\n")
     print(summary(runs, "all"))
     if len(runs) >= 2:
-        train, val = split_by_run(runs, val_fraction=0.2, seed=args.seed)
+        train, val = split_by_run(runs, val_fraction=0.2, seed=args.seed, val_names=args.val_runs)
         print(summary(train, "train"))
         print(summary(val, "val"))
         print(f"  val runs: {[r.name for r in val]}")
