@@ -36,3 +36,15 @@ def test_load_results_filters_names(tmp_path):
     write_run(tmp_path, "a", 0, 0.7)
     write_run(tmp_path, "b", 1, 0.8)
     assert [r.name for r in load_results(["b"], train_dir=tmp_path)] == ["b"]
+
+
+def test_runs_from_different_code_are_not_averaged(tmp_path):
+    write_run(tmp_path, "old", 0, 0.70)
+    write_run(tmp_path, "new", 0, 0.80)
+    for name, commit in [("old", "aaaaaaa1111"), ("new", "bbbbbbb2222")]:
+        path = tmp_path / name / "config.json"
+        config = json.loads(path.read_text())
+        config["code"] = {"commit": commit, "dirty": name == "new"}
+        path.write_text(json.dumps(config))
+    rows = compare(load_results(train_dir=tmp_path))
+    assert [r["label"] for r in rows] == ["cnn-s1 @aaaaaaa", "cnn-s1 @bbbbbbb+dirty"]

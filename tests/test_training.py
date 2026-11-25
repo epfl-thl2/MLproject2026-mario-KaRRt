@@ -166,3 +166,8 @@ def test_fit_constant_baseline(tmp_path):
     cfg = TrainConfig(model="constant", device="cpu")
     val = fit(ConstantBaseline(runs[:2]), runs[:2], runs[2:], cfg, tmp_path / "out", tmp_path / "ckpt")
     assert 0.0 <= val[MAIN_HEAD]["macro_f1"] <= 1.0
+
+
+def test_code_version_outside_git(tmp_path):
+    from smk.training import code_version
+    assert code_version(tmp_path) == {"commit": None, "dirty": None}
