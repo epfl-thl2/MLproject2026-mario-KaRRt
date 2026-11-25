@@ -59,7 +59,7 @@ done
 .venv/bin/python scripts/compare_runs.py --out runs/compare.md
 ```
 
-`compare_runs.py` (`smk/results.py`) groups runs whose configuration differs only by the seed and prints a Markdown table, warning if the runs do not share the same validation runs.
+`compare_runs.py` (`smk/results.py`) groups runs whose configuration differs only by the seed and prints a Markdown table, warning if the runs do not share the same validation runs. Each run also records its **code version** in `config.json` (git commit + whether there were uncommitted changes); runs from different code are never averaged together, and the table labels each group with its commit (e.g. `cnn-s4 @e840aa4`). Without it, a run trained before a loss change was once averaged with runs trained after it.
 
 ## 5. Metrics
 
