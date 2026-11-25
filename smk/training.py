@@ -1,0 +1,265 @@
+"""Training and evaluation of the multi-head models (smk/models.py) on smk.dataset samples.
+
+Losses skip masked targets (``IGNORE`` for class targets, NaN for float targets), so each head
+only learns from the frames where its label is meaningful. Metrics come from scikit-learn, with
+the class list always passed explicitly so every class is reported even when absent.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import random
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+import torch
+from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_recall_fscore_support
+from torch import nn
+from torch.nn import functional as F
+from torch.utils.data import DataLoader
+
+from smk.dataset import IGNORE, SMKDataset, class_weights
+from smk.models import HEADS, MAIN_HEAD, Head
+
+log = logging.getLogger(__name__)
+
+MAX_POS_WEIGHT = 20.0     # cap on the binary positive weight, so very rare targets do not dominate
+
+
+# --------------------------------------------------------------------------- setup
+
+def pick_device(name: str = "auto") -> torch.device:
+    """'auto' = Apple GPU (mps) if available, else CUDA, else CPU."""
+    if name != "auto":
+        return torch.device(name)
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
+def seed_everything(seed: int) -> None:
+    """Seed Python, NumPy and PyTorch. GPU kernels may still be slightly non-deterministic."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+
+# --------------------------------------------------------------------------- losses
+
+def masked_loss(head: Head, pred: torch.Tensor, target: torch.Tensor,
+                balance: torch.Tensor | None = None) -> torch.Tensor | None:
+    """Loss of one head over the non-masked samples of a batch; None if all are masked.
+
+    ``balance`` is the class-weight vector of a class head or the ``pos_weight`` of a binary head
+    (see ``make_balancing``); it is ignored for regression heads.
+    """
+    if head.kind == "class":
+        keep = target != IGNORE
+        if not keep.any():
+            return None
+        return F.cross_entropy(pred[keep], target[keep], weight=balance)
+    keep = ~torch.isnan(target)
+    if not keep.any():
+        return None
+    if head.kind == "binary":
+        return F.binary_cross_entropy_with_logits(pred[keep], target[keep], pos_weight=balance)
+    return F.smooth_l1_loss(pred[keep], target[keep])
+
+
+def total_loss(outputs: dict, targets: dict, heads=HEADS, balancing: dict | None = None):
+    """Weighted sum of the head losses. Returns (total, {head: loss value})."""
+    balancing = balancing or {}
+    total, parts = 0.0, {}
+    for h in heads:
+        loss = masked_loss(h, outputs[h.name], targets[h.name], balancing.get(h.name))
+        if loss is not None:
+            total = total + h.weight * loss
+            parts[h.name] = float(loss.detach())
+    return total, parts
+
+
+# --------------------------------------------------------------------------- metrics
+
+def class_metrics(y_true: np.ndarray, y_pred: np.ndarray, n_classes: int) -> dict:
+    """Accuracy, macro-F1, per-class precision / recall / F1 / support and the confusion matrix
+    (rows = true class, columns = predicted class).
+
+    Macro-F1 averages the F1 of the classes *present in y_true*, so rare classes count as much as
+    frequent ones (a majority-class predictor gets a low macro-F1 despite a high accuracy) and a
+    class absent from the validation data does not count as F1 = 0.
+    """
+    labels = np.arange(n_classes)
+    if len(y_true) == 0:
+        zeros = [0.0] * n_classes
+        return {"accuracy": 0.0, "macro_f1": 0.0, "precision": zeros, "recall": zeros, "f1": zeros,
+                "support": [0] * n_classes, "confusion": np.zeros((n_classes, n_classes), int).tolist()}
+    precision, recall, f1, support = precision_recall_fscore_support(
+        y_true, y_pred, labels=labels, zero_division=0)
+    return {
+        "accuracy": float(accuracy_score(y_true, y_pred)),
+        "macro_f1": float(f1_score(y_true, y_pred, labels=np.unique(y_true), average="macro",
+                                   zero_division=0)),
+        "precision": precision.tolist(), "recall": recall.tolist(), "f1": f1.tolist(),
+        "support": support.tolist(),
+        "confusion": confusion_matrix(y_true, y_pred, labels=labels).tolist(),
+    }
+
+
+def binary_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
+    """Precision, recall and F1 of the positive class, plus its rate in the data."""
+    precision, recall, f1, _ = precision_recall_fscore_support(
+        y_true, y_pred, average="binary", zero_division=0)
+    return {"precision": float(precision), "recall": float(recall), "f1": float(f1),
+            "positive_rate": float(np.mean(y_true)) if len(y_true) else 0.0}
+
+
+@torch.no_grad()
+def predict(model: nn.Module, loader: DataLoader, device: torch.device, heads=HEADS):
+    """Run the model over a loader. Returns ({head: predictions}, {head: targets}) as numpy,
+    with class predictions as indices, binary as bool (logit > 0), regression as values."""
+    model.eval()
+    preds = {h.name: [] for h in heads}
+    trues = {h.name: [] for h in heads}
+    for x, y in loader:
+        out = model(x.to(device))
+        for h in heads:
+            p = out[h.name].float().cpu()
+            preds[h.name].append(p.argmax(-1) if h.kind == "class" else (p > 0) if h.kind == "binary" else p)
+            trues[h.name].append(y[h.name])
+    return ({k: torch.cat(v).numpy() for k, v in preds.items()},
+            {k: torch.cat(v).numpy() for k, v in trues.items()})
+
+
+def evaluate(model: nn.Module, loader: DataLoader, device: torch.device, heads=HEADS) -> dict:
+    """Validation metrics for every head (masked targets excluded)."""
+    preds, trues = predict(model, loader, device, heads)
+    metrics = {}
+    for h in heads:
+        p, t = preds[h.name], trues[h.name]
+        if h.kind == "class":
+            keep = t != IGNORE
+            metrics[h.name] = class_metrics(t[keep], p[keep], h.n_classes)
+        elif h.kind == "binary":
+            keep = ~np.isnan(t)
+            metrics[h.name] = binary_metrics(t[keep].astype(bool), p[keep].astype(bool))
+        else:
+            keep = ~np.isnan(t)
+            mae = float(np.mean(np.abs(p[keep] - t[keep]))) if keep.any() else float("nan")
+            unit_is_angle = h.name.startswith("turn_ahead")
+            metrics[h.name] = {"mae": mae, **({"mae_deg": float(np.degrees(mae))} if unit_is_angle else {})}
+    return metrics
+
+
+# --------------------------------------------------------------------------- training loop
+
+@dataclass
+class TrainConfig:
+    model: str = "cnn"                  # "cnn" (M1 / M2 via n_stack) or "constant" (M0)
+    n_stack: int = 1
+    width: int = 32
+    dropout: float = 0.2
+    epochs: int = 15
+    batch_size: int = 128
+    lr: float = 1e-3
+    weight_decay: float = 1e-4
+    mirror_p: float = 0.5
+    seed: int = 0
+    device: str = "auto"
+    val_runs: list[str] = field(default_factory=list)
+
+
+def positive_weight(train_runs, key: str, cap: float = MAX_POS_WEIGHT) -> float:
+    """negatives / positives of a binary target over valid, non-masked frames, in [1, cap]."""
+    y = np.concatenate([r.targets[key][r.valid] for r in train_runs])
+    y = y[~np.isnan(y)]
+    positives = float(y.sum())
+    if positives == 0:
+        return 1.0
+    return float(np.clip((len(y) - positives) / positives, 1.0, cap))
+
+
+def make_balancing(train_runs, heads=HEADS, mirror: bool = True, device=None) -> dict:
+    """Loss balancing for every ``balanced`` head: inverse-frequency class weights for class heads
+    (mirror-aware when mirroring is used), ``pos_weight`` for binary heads."""
+    balancing = {}
+    for h in heads:
+        if not h.balanced:
+            continue
+        if h.kind == "class":
+            value = class_weights(train_runs, h.name, mirror=mirror)
+        elif h.kind == "binary":
+            value = positive_weight(train_runs, h.name)
+        else:
+            raise ValueError(f"head {h.name}: balancing is only defined for class and binary heads")
+        balancing[h.name] = torch.tensor(value, dtype=torch.float32, device=device)
+    return balancing
+
+
+def train_epoch(model, loader, optimizer, device, heads=HEADS, balancing=None) -> dict:
+    """One pass over the training loader. Returns the mean loss per head and in total."""
+    model.train()
+    sums, counts = {}, {}
+    for x, y in loader:
+        x = x.to(device)
+        y = {k: v.to(device) for k, v in y.items()}
+        loss, parts = total_loss(model(x), y, heads, balancing)
+        optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        optimizer.step()
+        for k, v in {"total": float(loss.detach()), **parts}.items():
+            sums[k] = sums.get(k, 0.0) + v
+            counts[k] = counts.get(k, 0) + 1
+    return {k: sums[k] / counts[k] for k in sums}
+
+
+def fit(model: nn.Module, train_runs, val_runs, cfg: TrainConfig, out_dir: Path, ckpt_dir: Path,
+        heads=HEADS) -> dict:
+    """Train with AdamW, evaluate on validation after every epoch, keep the best epoch by
+    ``MAIN_HEAD`` macro-F1. Writes config.json, metrics.jsonl and summary.json to ``out_dir`` and
+    best.pt to ``ckpt_dir``. Returns the best validation metrics."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    device = pick_device(cfg.device)
+    model.to(device)
+    (out_dir / "config.json").write_text(json.dumps(asdict(cfg), indent=2))
+
+    train_loader = DataLoader(SMKDataset(train_runs, cfg.n_stack, cfg.mirror_p), batch_size=cfg.batch_size,
+                              shuffle=True, drop_last=True)
+    val_loader = DataLoader(SMKDataset(val_runs, cfg.n_stack, mirror_p=0.0), batch_size=4 * cfg.batch_size)
+    balancing = make_balancing(train_runs, heads, mirror=cfg.mirror_p > 0, device=device)
+    log.info("loss balancing: %s",
+             {k: np.round(v.cpu().numpy().astype(float), 2).tolist() for k, v in balancing.items()})
+    trainable = [p for p in model.parameters() if p.requires_grad]
+
+    best, best_score = None, -1.0
+    if not trainable:                       # M0: nothing to train, evaluate once
+        best = {"epoch": 0, "val": evaluate(model, val_loader, device, heads)}
+        torch.save({"model": model.state_dict(), "config": asdict(cfg), "epoch": 0}, ckpt_dir / "best.pt")
+    else:
+        optimizer = torch.optim.AdamW(trainable, lr=cfg.lr, weight_decay=cfg.weight_decay)
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=cfg.epochs)
+        with open(out_dir / "metrics.jsonl", "w") as log_file:
+            for epoch in range(1, cfg.epochs + 1):
+                start = time.time()
+                train_losses = train_epoch(model, train_loader, optimizer, device, heads, balancing)
+                scheduler.step()
+                val = evaluate(model, val_loader, device, heads)
+                score = val[MAIN_HEAD]["macro_f1"]
+                log_file.write(json.dumps({"epoch": epoch, "train_loss": train_losses, "val": val}) + "\n")
+                log_file.flush()
+                log.info("epoch %2d | loss %.3f | val %s macro-F1 %.3f acc %.3f | warning F1 %.3f | "
+                         "ahead16 MAE %.1f deg | %.0fs", epoch, train_losses["total"], MAIN_HEAD, score,
+                         val[MAIN_HEAD]["accuracy"], val["turn_warning"]["f1"],
+                         val["turn_ahead_16"]["mae_deg"], time.time() - start)
+                if score > best_score:
+                    best_score, best = score, {"epoch": epoch, "val": val}
+                    torch.save({"model": model.state_dict(), "config": asdict(cfg), "epoch": epoch},
+                               ckpt_dir / "best.pt")
+
+    summary = {"best_epoch": best["epoch"], "n_train_samples": len(train_loader.dataset),
+               "n_val_samples": len(val_loader.dataset), "train_runs": [r.name for r in train_runs],
+               "val_runs": [r.name for r in val_runs], "val": best["val"]}
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
+    return best["val"]
