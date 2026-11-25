@@ -10,6 +10,7 @@ A real-time audio copilot that helps blind players play Super Mario Kart (SNES):
 - [Emulator go/no-go check](docs/02_emulator_check.md) — results on Apple Silicon, verified RAM map, setup instructions.
 - [Label generator](docs/03_labels.md) — reference lines, per-frame anticipation labels, checks.
 - [Dataset loader](docs/04_dataset.md) — frames ↔ labels alignment, masks, mirror augmentation, splits.
+- [Training and baselines](docs/05_training.md) — models M0–M2, heads, losses and balancing, seeds, metrics, outputs.
 
 ## Setup
 
@@ -57,10 +58,12 @@ Episodes go to `data/raw/<player>/<state>/<timestamp>.npz` + `.json` (git-ignore
 ## Layout
 
 - `integration/SuperMarioKart-Snes-v0/` — our stable-retro game integration (RAM variables, ROM hash).
-- `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`), track surfaces (`track.py`), RAM autopilot (`autopilot.py`), reference lines (`reference.py`), labels (`labels.py`), training data (`dataset.py`).
+- `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`), track surfaces (`track.py`), RAM autopilot (`autopilot.py`), reference lines (`reference.py`), labels (`labels.py`), training data (`dataset.py`), models (`models.py`), training and metrics (`training.py`), run comparison (`results.py`).
 - `scripts/record.py`, `scripts/rerender.py` — keyboard recorder and frame regeneration.
 - `scripts/make_reference.py`, `scripts/make_labels.py` — reference line per track, labels per episode.
 - `scripts/check_dataset.py` — dataset sizes, class balance and labelled sample images.
+- `scripts/train.py` — train and evaluate a model (M0 constant baseline, M1/M2 small CNN).
+- `scripts/compare_runs.py` — compare finished runs, mean ± std over seeds (Markdown table).
 - `references/` — committed reference lines (one per track).
 - `tests/` — `python -m pytest tests`.
 - `scripts/emulator_check/` — go/no-go scripts: render check, menu navigation, RAM check, lap record/replay, label sanity.
