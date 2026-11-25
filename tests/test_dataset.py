@@ -4,18 +4,20 @@ import json
 import numpy as np
 import pytest
 
-from smk.dataset import (HORIZONS, IGNORE, MIRROR_TURN, TURN_CLASSES, Run, class_counts,
-                         class_weights, downsample, find_runs, load_run, mirror_sample, split_by_run,
-                         split_by_track)
+from smk.dataset import (HORIZONS, HUD_ROWS, IGNORE, MIRROR_TURN, TURN_CLASSES, Run, black_out_hud,
+                         class_counts, class_weights, downsample, find_runs, load_run, mirror_sample,
+                         split_by_run, split_by_track)
 from smk.track import SURFACE_ROAD
 
-N60, STRIDE, H, W = 400, 4, 8, 16
+N60, STRIDE, H, W = 400, 4, HUD_ROWS + 8, 16
+START = 100          # 60 Hz frame where the kart starts moving (racing starts at 40)
 RAM_VARS = ["kart_x", "kart_y", "direction", "speed", "surface", "lap_raw",
             "course", "game_mode", "turned_around", "item_box"]
 
 
 def make_run(raw, labels, name, player="p", state="Track.TimeTrial", seed=0):
-    """Write one synthetic run: 40 pre-race frames, then 2 laps (the second one off road)."""
+    """Write one synthetic run: 40 pre-race frames, a countdown until START, then 2 laps (the
+    second one off road)."""
     rng = np.random.default_rng(seed)
     folder_raw, folder_lab = raw / player / state, labels / player / state
     folder_raw.mkdir(parents=True, exist_ok=True)
@@ -31,7 +33,8 @@ def make_run(raw, labels, name, player="p", state="Track.TimeTrial", seed=0):
     idx = np.arange(0, N60, STRIDE)
     frames = np.zeros((len(idx), H, W, 3), np.uint8)
     frames[:, :, :W // 2] = 255                                  # bright left half, for mirroring
-    frames[:, 0, 0, 0] = idx % 256                               # tag each frame with its 60 Hz index
+    frames[:, :HUD_ROWS, :, 2] = 77                              # "HUD" band, should be blacked out
+    frames[:, -1, 0, 0] = idx % 256                              # tag each frame with its 60 Hz index
     np.savez(folder_raw / f"{name}.frames_s{STRIDE}.npz", frame_idx=idx, frames=frames)
 
     lab = {
@@ -45,7 +48,8 @@ def make_run(raw, labels, name, player="p", state="Track.TimeTrial", seed=0):
         "act_steer": rng.integers(-1, 2, N60).astype(np.int8),
         "act_accel": np.ones(N60, np.int8),
         "act_brake": np.zeros(N60, np.int8),
-        **{k: rng.random(N60) for k in ("s", "heading_error", "speed", "time_to_turn")},
+        "speed": np.where(np.arange(N60) < START, 0.0, 5.0),
+        **{k: rng.random(N60) for k in ("s", "heading_error", "time_to_turn")},
     }
     for d in HORIZONS:
         lab[f"turn_class_{d}"] = (np.arange(N60) % len(TURN_CLASSES)).astype(np.int8)
@@ -82,14 +86,14 @@ def test_find_runs_skips_incomplete(data):
 
 def test_frames_aligned_with_labels(data):
     run = runs_of(data)[0]
-    assert np.array_equal(run.frames[:, 0, 0, 0], run.frame_idx % 256)
+    assert np.array_equal(run.frames[:, -1, 0, 0], run.frame_idx % 256)
     np.testing.assert_array_equal(run.targets["turn_class_16"][run.info["geo"]],
                                   (run.frame_idx % len(TURN_CLASSES))[run.info["geo"]])
 
 
 def test_masks(data):
     run = runs_of(data)[0]
-    assert not run.valid[run.frame_idx < 40].any()                       # pre-race frames dropped
+    assert not run.valid[run.frame_idx < START].any()                    # pre-race + countdown dropped
     far = run.valid & (np.abs(run.info["lateral_offset"]) > 10)
     assert far.any() and (run.targets["turn_class_16"][far] == IGNORE).all()
     assert np.isnan(run.targets["turn_ahead_16"][far]).all()
@@ -117,6 +121,36 @@ def test_mirror_swaps_classes_and_signs_and_is_involutive():
     f2, y2 = mirror_sample(fm, ym)
     assert np.array_equal(f2, frames) and y2 == y
     assert list(MIRROR_TURN[MIRROR_TURN]) == list(range(len(TURN_CLASSES)))
+
+
+def test_hud_band_blacked_out_by_default(data):
+    run = runs_of(data)[0]
+    assert (run.frames[:, :HUD_ROWS] == 0).all() and (run.frames[:, HUD_ROWS:-1, :W // 2] == 255).all()
+    unmasked = runs_of(data, mask_hud=False)[0]
+    assert (unmasked.frames[:, :HUD_ROWS, :, 2] == 77).all()
+
+
+def test_black_out_hud_only_touches_top_rows():
+    frames = np.full((2, HUD_ROWS + 4, 3, 3), 9, np.uint8)
+    out = black_out_hud(frames)
+    assert out is frames and (frames[:, :HUD_ROWS] == 0).all() and (frames[:, HUD_ROWS:] == 9).all()
+
+
+def test_drop_start_idle(data):
+    run = runs_of(data)[0]
+    assert run.frame_idx[run.valid].min() == START
+    kept = runs_of(data, drop_start_idle=False)[0]
+    assert kept.frame_idx[kept.valid].min() == 40
+
+
+def test_split_by_explicit_names(data):
+    runs = runs_of(data)
+    train, val = split_by_run(runs, val_names=["r3"])
+    assert [r.name for r in val] == ["r3"] and [r.name for r in train] == ["r1", "r2"]
+    with pytest.raises(ValueError, match="unknown"):
+        split_by_run(runs, val_names=["r3", "typo"])
+    with pytest.raises(ValueError):
+        split_by_run(runs, val_names=["r1", "r2", "r3"])
 
 
 def test_splits_keep_runs_whole(data):
