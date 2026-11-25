@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import random
+import subprocess
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -20,7 +21,7 @@ from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
 
-from smk.dataset import IGNORE, SMKDataset, class_weights
+from smk.dataset import IGNORE, REPO, SMKDataset, class_weights
 from smk.models import HEADS, MAIN_HEAD, Head
 
 log = logging.getLogger(__name__)
@@ -37,6 +38,19 @@ def pick_device(name: str = "auto") -> torch.device:
     if torch.backends.mps.is_available():
         return torch.device("mps")
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
+def code_version(repo: Path = REPO) -> dict:
+    """Git commit of the code and whether it had uncommitted changes, saved with every run so
+    results from different code are never compared as if they were the same configuration.
+    Unknown (not a git checkout, git missing) -> {"commit": None, "dirty": None}."""
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True).stdout
+    try:
+        return {"commit": git("rev-parse", "HEAD").strip(),
+                "dirty": bool(git("status", "--porcelain", "--untracked-files=no").strip())}
+    except (OSError, subprocess.CalledProcessError):
+        return {"commit": None, "dirty": None}
 
 
 def seed_everything(seed: int) -> None:
@@ -223,7 +237,7 @@ def fit(model: nn.Module, train_runs, val_runs, cfg: TrainConfig, out_dir: Path,
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     device = pick_device(cfg.device)
     model.to(device)
-    (out_dir / "config.json").write_text(json.dumps(asdict(cfg), indent=2))
+    (out_dir / "config.json").write_text(json.dumps({**asdict(cfg), "code": code_version()}, indent=2))
 
     train_loader = DataLoader(SMKDataset(train_runs, cfg.n_stack, cfg.mirror_p), batch_size=cfg.batch_size,
                               shuffle=True, drop_last=True)

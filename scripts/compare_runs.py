@@ -4,7 +4,8 @@
     .venv/bin/python scripts/compare_runs.py --names cnn-s1-seed0 cnn-s1-seed1 cnn-s4-seed0 ...
     .venv/bin/python scripts/compare_runs.py --out runs/compare.md
 
-Runs that differ only by seed are grouped. Prints a Markdown table (ready for the report).
+Runs that differ only by seed are grouped; runs trained with different code (git commit, or
+uncommitted changes) are kept apart even with identical settings. Prints a Markdown table.
 """
 import argparse
 from pathlib import Path

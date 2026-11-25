@@ -1,7 +1,9 @@
 """Collect training runs (runs/train/<name>/summary.json) and compare them across seeds.
 
-A *group* is a set of runs with the same configuration except the seed (and the device); the
-comparison reports the mean and standard deviation of each metric over the seeds of a group.
+A *group* is a set of runs with the same configuration AND the same code (git commit + whether
+it had uncommitted changes, saved by smk.training.code_version) except the seed and the device;
+the comparison reports the mean and standard deviation of each metric over the seeds of a group.
+Runs from different code are never averaged together, even with identical settings.
 """
 from __future__ import annotations
 
@@ -43,7 +45,11 @@ class RunResult:
 
     @property
     def label(self) -> str:
-        return f"{self.config['model']}-s{self.config['n_stack']}"
+        """e.g. 'cnn-s4 @e840aa4' ('+dirty' = uncommitted changes, no '@' = code not recorded)."""
+        code = self.config.get("code") or {}
+        commit = f" @{code['commit'][:7]}" if code.get("commit") else ""
+        dirty = "+dirty" if code.get("dirty") else ""
+        return f"{self.config['model']}-s{self.config['n_stack']}{commit}{dirty}"
 
     def metric(self, head: str, key: str) -> float:
         return float(self.summary["val"][head][key])
