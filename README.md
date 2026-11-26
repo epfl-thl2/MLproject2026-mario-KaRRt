@@ -9,6 +9,7 @@ A real-time audio copilot that helps blind players play Super Mario Kart (SNES):
 - [Technical assessment & plan](docs/01_technical_assessment.md) — prior work (MariFlow, TensorKart), emulator choice, architecture, label design, evaluation, roadmap.
 - [Emulator go/no-go check](docs/02_emulator_check.md) — results on Apple Silicon, verified RAM map, setup instructions.
 - [Label generator](docs/03_labels.md) — reference lines, per-frame anticipation labels, checks.
+- [Plan Nov 26 – Dec 3](docs/06_plan_nov26_dec03.md) — this week's goals, decisions and tasks per person.
 
 ## Setup
 
