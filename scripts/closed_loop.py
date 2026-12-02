@@ -6,7 +6,10 @@
 
 Conditions:
     none       driver holds the accelerator, never steers (floor)
-    oracle     guidance policy fed by RAM labels (perfect perception) -> audio-only driver
+    oracle     guidance policy fed by RAM labels (perfect perception) -> audio-only driver (speech)
+    tones      same, steering tokens (NOW / NUDGE / BACK) as stereo tones; same reaction time
+    tones_fast tones, with a faster reaction to tones (sensitivity check)
+    tones_h16  tones, NOW triggered from the 16-tile horizon instead of 32 (tones arrive sooner)
     autopilot  sighted RAM autopilot (ceiling, not a guidance condition)
     (model     guidance from the vision model's predictions: to be added once a model is exported)
 
@@ -21,7 +24,7 @@ import numpy as np
 
 from smk import splits
 from smk.autopilot import Autopilot
-from smk.blind_driver import BlindDriver, NoGuidanceDriver
+from smk.blind_driver import TONE_REACTION_FAST, BlindDriver, NoGuidanceDriver
 from smk.env import GAME_MODE_RACE, REPO, action, make_env, physics_map
 from smk.guidance import GuidancePolicy
 from smk.oracle import OracleLabeler
@@ -29,6 +32,7 @@ from smk.reference import Reference
 from smk.track import SURFACE_ROAD, surface_category
 
 OUT = REPO / "runs" / "closed_loop"
+GUIDED = ("oracle", "tones", "tones_fast", "tones_h16")
 POLICY_EVERY = 4   # frames: guidance runs at 15 Hz, like the vision model will
 
 
@@ -39,8 +43,12 @@ def run_episode(track, condition, seed, seconds):
     phys = physics_map(env)
     ref = Reference.load(track)
     oracle = OracleLabeler(ref, phys)
-    policy = GuidancePolicy() if condition == "oracle" else None
-    if condition == "oracle":
+    guided = condition in GUIDED
+    policy = GuidancePolicy(tones=condition.startswith("tones"),
+                            now_horizon=16 if condition == "tones_h16" else 32) if guided else None
+    if condition == "tones_fast":
+        driver = BlindDriver(seed, tone_reaction=TONE_REACTION_FAST)
+    elif guided:
         driver = BlindDriver(seed)
     elif condition == "none":
         driver = NoGuidanceDriver()
@@ -88,6 +96,7 @@ def run_episode(track, condition, seed, seconds):
         "wrong_way_frac": round(wrong / max(moving, 1), 3),
         "mean_abs_offset": round(float(np.mean(offsets)), 2) if offsets else None,
         "messages_per_min": round(len(msgs) / minutes, 1),
+        "spoken_per_min": round(sum(m.modality == "speech" for m in msgs) / minutes, 1),
         "tokens": dict(Counter(m.token.name for m in msgs)),
     }
 
@@ -109,13 +118,13 @@ def main():
     with open(OUT / "results.jsonl", "a") as fh:
         for tr in tracks:
             for cond in args.conditions:
-                for seed in (args.seeds if cond == "oracle" else [0]):
+                for seed in (args.seeds if cond in GUIDED else [0]):
                     t0 = time.time()
                     r = run_episode(tr, cond, seed, args.seconds)
                     r["split"] = splits.split_of(tr)
                     fh.write(json.dumps(r) + "\n")
                     rows.append(r)
-                    print(f"{tr:14s} {cond:9s} seed {seed}  laps {r['laps_completed']}  "
+                    print(f"{tr:14s} {cond:10s} seed {seed}  laps {r['laps_completed']}  "
                           f"progress {r['progress_laps']:5.2f}  off-road {r['off_road_frac']:.0%}  "
                           f"wrong-way {r['wrong_way_frac']:.0%}  msgs/min {r['messages_per_min']:5.1f}  "
                           f"({time.time() - t0:.0f}s)")

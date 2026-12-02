@@ -95,3 +95,35 @@ def test_oracle_matches_offline_labels(tmp_path):
         assert np.allclose(got, offline[key][racing].astype(float)), key
     warn = np.array([o["turn_warning"] for o in online])[racing]
     assert np.mean(warn == offline["turn_warning"][racing]) > 0.85   # trailing vs centred speed
+
+
+def test_tones_replace_steering_speech_and_run_on_their_own_channel():
+    pol = GuidancePolicy(tones=True)
+    msgs = []
+    # a spoken SOON, then a turn while it is still being spoken -> the NOW tone is not blocked
+    frames = [frame(warn=1, next_turn_dir=-1)] * 3 + [frame(c32=LEFT, warn=1, next_turn_dir=-1)] * 3
+    for i, f in enumerate(frames):
+        m = pol.step(Perception(t=i / 15, **f))
+        if m:
+            msgs.append(m)
+    assert [(m.token.name, m.modality) for m in msgs] == [("LEFT_SOON", "speech"), ("LEFT_NOW", "tone")]
+    assert msgs[1].t < msgs[0].end and msgs[1].duration < 0.25
+
+
+def test_speech_mode_unchanged_by_default():
+    said = run_policy([frame(margin=-3.0, steer_side=+1)] * 4)
+    assert said[0] == "BACK_RIGHT"
+    pol = GuidancePolicy()
+    out = [pol.step(Perception(t=i / 15, **frame(margin=-3.0, steer_side=+1))) for i in range(4)]
+    assert next(o for o in out if o).modality == "speech"
+
+
+def test_tone_does_not_play_over_wrong_way():
+    pol = GuidancePolicy(tones=True)
+    out = []
+    for i in range(40):
+        m = pol.step(Perception(t=i / 15, **frame(wrong=1.0, margin=0.5, steer_side=-1)))
+        if m:
+            out.append((round(m.t, 2), m.token.name, m.end))
+    ww = next(o for o in out if o[1] == "WRONG_WAY")
+    assert not any(o[1].startswith("NUDGE") and ww[0] < o[0] < ww[2] for o in out)

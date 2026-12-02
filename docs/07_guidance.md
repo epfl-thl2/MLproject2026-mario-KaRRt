@@ -39,7 +39,9 @@ All new fields have neutral defaults, so a model without those heads still works
 
 TTS should key on `message.token.name` (phrases and voices are free to change). `message.duration` is the policy's speech-length estimate (0.32 s / word + 0.15 s); **Rihab: please replace it with measured TTS durations.**
 
-**Policy rules:** a candidate must persist for 2 steps (anti-flicker); per-family cooldowns; one message at a time, only a more urgent one interrupts; no opposite-direction turn message within 0.5 s; each turn is announced once (`SOON` then `NOW`), closed by `STRAIGHT`.
+**Policy rules:** a candidate must persist for 2 steps (anti-flicker); per-family cooldowns; one message at a time, only a more urgent one interrupts; no opposite-direction turn message within 0.5 s; each turn is announced once (`SOON` then `NOW`), closed by `STRAIGHT`; **no `NUDGE` / `BACK` while driving the wrong way** (added Dec 2: facing backwards, the bearing to the line ahead is ~180° and its sign arbitrary, so corrections contradicted the U-turn).
+
+**Tone mode** (`GuidancePolicy(tones=True)`, section 7): `NOW`, `NUDGE` and `BACK` are rendered as short stereo tones on a second audio channel (`message.modality == "tone"`); the rest stays spoken. A tone may play over speech, except over a more urgent message (`WRONG_WAY`). Tone spec per token for the audio stage: `smk.guidance.TONE_SPEC` (pan, frequency, beeps, duration 0.08–0.2 s).
 
 ## 2. Oracle perception
 
@@ -60,39 +62,79 @@ It is a deliberately simple, explicit model — the point is a repeatable, objec
 
 - **none**: hold accelerator, never steer (floor);
 - **oracle**: policy on RAM perception → audio-only driver (3 seeds = 3 reaction-time draws);
+- **tones**, **tones_fast**, **tones_h16**: oracle with stereo tone cues (section 7);
 - **autopilot**: sighted RAM autopilot (rough ceiling; note it cannot recover once off road).
 - *model*: policy on the vision model's predictions — to add once a model is exported.
 
 Test tracks are refused unless `--final`. Metrics: progress along the line (laps, signed, unwrapped), laps completed, off-road and wrong-way fraction of moving time, messages per minute, token mix.
 
-## 5. First results (Dec 2, oracle perception)
+## 5. First results (Dec 2, oracle perception, speech)
 
 | Track | Split | No guidance | Oracle guidance (3 seeds) | Off-road | Wrong way | Msgs/min | Sighted autopilot |
 |---|---|---|---|---|---|---|---|
-| Mario Circuit 1 | train | 0.07 | 0.72 ± 0.40 (1/3 finish a lap) | 91 % | 7 % | 49 | 2.57 |
-| Donut Plains 1 | train | 0.14 | 0.63 ± 0.48 (0/3) | 80 % | 28 % | 51 | 1.91 |
-| Ghost Valley 1 | train | 1.45 | 1.39 ± 0.06 (3/3) | 10 % | 5 % | 44 | 4.09 |
-| Choco Island 1 | train | 0.17 | −0.23 ± 0.44 (0/3) | 79 % | 33 % | 53 | 5.11 |
+| Mario Circuit 1 | train | 0.07 | 0.41 ± 0.14 (0/3 finish a lap) | 90 % | 31 % | 44 | 2.57 |
+| Donut Plains 1 | train | 0.14 | 0.64 ± 0.25 (0/3) | 83 % | 19 % | 45 | 1.91 |
+| Ghost Valley 1 | train | 1.45 | 1.38 ± 0.07 (3/3) | 10 % | 3 % | 42 | 4.09 |
+| Choco Island 1 | train | 0.17 | 0.90 ± 0.19 (1/3) | 84 % | 32 % | 48 | 5.11 |
 | Bowser Castle 2 | train | 0.22 | 0.69 ± 0.04 (0/3) | 4 % | 0 % | 54 | 0.59 |
-| Ghost Valley 2 | val | 1.14 | 1.39 ± 0.12 (3/3) | 11 % | 5 % | 46 | 2.52 |
-| Bowser Castle 1 *(added Dec 2)* | train | 0.14 | 0.63 ± 0.10 (0/3) | 4 % | 10 % | 58 | 1.84 |
-| Bowser Castle 3 *(added Dec 2)* | train | 0.05 | 0.93 ± 0.09 (1/3) | 5 % | 0 % | 54 | 1.21 |
+| Ghost Valley 2 | val | 1.14 | 1.35 ± 0.20 (3/3) | 11 % | 10 % | 45 | 2.52 |
+| Bowser Castle 1 | train | 0.14 | 0.74 ± 0.14 (0/3) | 5 % | 7 % | 55 | 1.84 |
+| Bowser Castle 3 | train | 0.05 | 0.93 ± 0.09 (1/3) | 5 % | 0 % | 54 | 1.21 |
 
-*Progress in laps along the reference line in 90 s (negative = net backwards). Mean ± std over seeds.*
+*Progress in laps along the reference line in 90 s (negative = net backwards). Mean ± std over seeds. Oracle numbers are with the wrong-way rule of section 1 (re-run Dec 2); before it, the mean over the 8 tracks was 0.77 laps instead of 0.88 — Choco Island 1 improved most (−0.23 → 0.90), Mario Circuit 1 got worse (0.72 → 0.41, high seed variance before).*
 
 **What this shows**
 
-1. **Guidance helps on open tracks** (Mario Circuit 1: 0.07 → 0.72 laps; Donut Plains 1: 0.14 → 0.63), but the driver is still off road most of the time and rarely completes a lap.
+1. **Guidance helps on open tracks** (Mario Circuit 1: 0.07 → 0.41 laps; Donut Plains 1: 0.14 → 0.64; Choco Island 1: 0.17 → 0.90), but the driver is still off road most of the time and rarely completes a lap.
 2. **On Ghost Valley it adds little**: the walls steer a kart that just holds the accelerator (no guidance already completes a lap). Bowser Castle is walled too, but guidance still helps there (point 5).
-3. **Latency is the bottleneck.** Speech + reaction ≈ 1.3 s ≈ 26 tiles at full speed — longer than many turns. Moving `NOW` from the 8- to the 32-tile horizon, shortening phrases ("Left!") and adding heading corrections each helped (Mario Circuit 1 progress 0.38 → 0.72 during development), but a speech-only copilot cannot steer a full-speed kart. Lowering throttle by pulsing the accelerator made things worse (the kart barely moves).
+3. **Latency mattered during development.** Speech + reaction ≈ 1.3 s ≈ 26 tiles at full speed — longer than many turns. Moving `NOW` from the 8- to the 32-tile horizon, shortening phrases ("Left!") and adding heading corrections each helped. Lowering throttle by pulsing the accelerator made things worse (the kart barely moves). But cutting the audio to ~0.1 s tones did **not** improve progress further (section 7): with the current driver model, latency is no longer the limiting factor.
 4. **The copilot talks too much**: ~50 messages/min, **78 % of them corrections** (`NUDGE` / `BACK`). Fine for a simulated driver, too much for a person.
-5. **Bowser Castle 1 and 3** (references from Kenza's laps, run Dec 2): guidance helps clearly (0.14 → 0.63 and 0.05 → 0.93 laps), as on Bowser Castle 2 (0.22 → 0.69): the Bowser Castle walls do not steer the kart around its corners. But the driver still does not finish a lap in 90 s except once; for comparison Kenza drives these tracks at ~25–35 s per lap (~3 laps in 90 s). The message mix is even more correction-heavy (85–88 % `NUDGE` / `BACK`), and on Bowser Castle 1 two of the three seeds turn the wrong way for a while (10 % of moving time).
+5. **Bowser Castle 1 and 3** (references from Kenza's laps, run Dec 2): guidance helps clearly (0.14 → 0.74 and 0.05 → 0.93 laps), as on Bowser Castle 2 (0.22 → 0.69): the Bowser Castle walls do not steer the kart around its corners. But the driver still does not finish a lap in 90 s except once; for comparison Kenza drives these tracks at ~25–35 s per lap (~3 laps in 90 s). The message mix is even more correction-heavy (85–88 % `NUDGE` / `BACK`), and on Bowser Castle 1 the driver sometimes turns the wrong way for a while (7 % of moving time).
 
 **Caveats:** one simulated driver model; 3 seeds; 90 s; the autopilot ceiling itself fails on Bowser Castle 2. These are development numbers on train/val tracks, not final results.
 
 ## 6. Next steps
 
-- **Low-latency audio cues for steering** (proposal): keep speech for anticipation (`SOON`, `WRONG_WAY`, fun) but replace `NOW` / `NUDGE` / `BACK` with short **stereo-panned tones** (left ear = steer left, pitch/rate = urgency) — ~0.1 s instead of 0.5–0.8 s of speech. Standard in audio games for blind players. Rihab's TTS stage would output tones for these tokens; the driver model then reacts after the reaction delay only. Expected to be the biggest win; easy to test in the closed loop.
+- **Stereo tone cues**: tested, section 7 — same driving, 4× less speech. Recommended for the live demo; whether they actually help a person can only be judged with people.
+- **Driver model**: the remaining gap to a human (Kenza: ~3 laps in 90 s on Bowser Castle) is now on the driver side (fixed-duration turn holds, always-right U-turn). Worth one improvement before the model condition, e.g. a U-turn toward the line and turns held until `STRAIGHT` with corrections.
 - **Model condition**: plug Rita's exported model into `closed_loop.py` (Perception from model heads) → oracle vs model gap = cost of imperfect perception.
-- **Requests**: Rita — `steer_to_line_8` head (+ optionally `next_turn_dir` / `next_turn_angle`); Rihab — `moving` flag from frames, measured TTS durations, tone cues.
+- **Requests**: Rita — `steer_to_line_8` head (+ optionally `next_turn_dir` / `next_turn_angle`); Rihab — `moving` flag from frames, measured TTS durations, tone cues from `TONE_SPEC` (tones on their own channel, mixed over speech).
 - Fewer messages: tune cooldowns/thresholds against messages/min, with lap completion as the constraint.
+
+## 7. Stereo tone cues (Dec 2)
+
+**Question.** Does replacing spoken steering instructions by short stereo tones (left ear = steer left) help, as proposed in section 6?
+
+**Setup.** Same oracle perception, policy rules and driver; only the audio changes. `NOW` / `NUDGE` / `BACK` become tones of 0.08–0.2 s on a second channel instead of 0.5–0.8 s of speech; `SOON`, `WRONG_WAY`, `STRAIGHT`, `NICE` stay spoken. 8 train + val tracks × 3 seeds, 90 s each. Conditions (`closed_loop.py --conditions …`):
+
+- `oracle` — all speech (section 5);
+- `tones` — tones, **same reaction delay** as speech, N(0.55, 0.12) s: isolates the effect of shorter audio (conservative);
+- `tones_fast` — tones with a faster reaction, N(0.40, 0.10) s: a sensitivity check for a left/right tone being easier to react to than a word. Assumed, not measured;
+- `tones_h16` — tones, `NOW` triggered from the 16-tile horizon instead of 32 (tones arrive ~0.6 s sooner, so the 32-tile trigger may be too early).
+
+**Results** (progress in laps in 90 s, mean over 3 seeds):
+
+| Track | Speech | Tones | Tones, fast reaction | Tones, `NOW` at 16 tiles |
+|---|---|---|---|---|
+| Mario Circuit 1 | 0.41 | 0.74 | 0.64 | 0.85 |
+| Donut Plains 1 | 0.64 | 0.62 | 0.56 | 0.74 |
+| Ghost Valley 1 | 1.38 | 1.72 | 1.65 | 1.71 |
+| Choco Island 1 | 0.90 | 0.70 | 0.82 | −0.43 |
+| Bowser Castle 1 | 0.74 | 0.65 | 0.65 | 0.53 |
+| Bowser Castle 2 | 0.69 | 0.54 | 0.72 | 0.80 |
+| Bowser Castle 3 | 0.93 | 1.04 | 0.94 | 0.99 |
+| Ghost Valley 2 (val) | 1.35 | 1.34 | 1.36 | 1.38 |
+| **Mean** | **0.88** | **0.92** | **0.92** | **0.82** |
+| Runs finishing a lap | 8 / 24 | 9 / 24 | 9 / 24 | 8 / 24 |
+| Spoken messages / min | 42–55 | 11–17 | 8–14 | 10–20 |
+| All cues / min | 42–55 | 51–66 | 50–74 | 58–83 |
+
+**Findings**
+
+1. **No measurable effect on driving.** Mean progress 0.88 (speech) vs 0.92 (tones), well inside the seed-to-seed spread (std 0.1–0.25 laps per track); track by track it goes both ways. A faster tone reaction or a later `NOW` trigger does not change that. So in this simulator latency is not what limits the driver any more — the driver's crude execution is (still 80–90 % off road on open tracks, fixed-length turn holds).
+2. **4× less talking.** Spoken messages drop from ~48 to ~12 per minute at the same driving quality. This addresses finding 4 of section 5 ("the copilot talks too much") and is the main argument for tones in the live demo.
+3. **More cues overall, and more wrong-way time on some tracks** (e.g. Bowser Castle 2: 0 % → 20 %, Donut Plains 1: 19 % → 32 %): corrections are no longer slowed down by speech, so the driver receives more of them.
+4. **The first tone run exposed a policy bug.** Tones played over "Wrong way! Turn around." and the contradicting `NUDGE` cancelled the U-turn (13 wrong-way warnings vs 3 on Bowser Castle 1). Two fixes: tones never play over a more urgent spoken message, and no corrections while driving the wrong way (both modes; section 1). All numbers above are after the fixes.
+
+**Caveats.** The driver model treats a tone exactly like the corresponding word; real players may confuse or miss tones, or need training. Reaction times are assumptions. 3 seeds per track is small. This is a test of the guidance *logic* with faster cues, not evidence about blind players.
+

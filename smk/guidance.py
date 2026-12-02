@@ -87,6 +87,7 @@ TOKENS = _tokens()
 # --- timing parameters (seconds) -------------------------------------------------------------
 WORD_TIME, SPEECH_OVERHEAD = 0.32, 0.15   # speech duration estimate: words * WORD_TIME + overhead
 MIN_GAP = 0.25            # silence between two messages
+TONE_GAP = 0.1            # silence between two tones
 PERSIST = 2               # a condition must hold for this many consecutive steps (anti-flicker)
 WRONG_WAY_PERSIST = 0.6   # seconds of wrong_way_p > 0.5 before warning
 CORRECT_ANGLE = 0.44      # rad (25 deg): heading this far off the line -> corrective nudge
@@ -103,6 +104,24 @@ def speech_duration(token: Token) -> float:
     return len(token.text.split()) * WORD_TIME + SPEECH_OVERHEAD
 
 
+# --- stereo tone cues (docs/07_guidance.md, section 7) ----------------------------------------
+# With ``GuidancePolicy(tones=True)`` the steering tokens are rendered as short stereo-panned
+# tones instead of speech; anticipation, wrong-way and fun stay spoken. Tones and speech use two
+# separate audio channels (a tone can play over speech). Spec for the audio stage, per token:
+# (pan -1 left / +1 right, frequency Hz, beeps, seconds total).
+TONE_FAMILIES = ("NOW", "NUDGE", "BACK")
+TONE_SPEC = {
+    "NUDGE_LEFT": (-1, 660, 1, 0.08), "NUDGE_RIGHT": (+1, 660, 1, 0.08),
+    "BACK_LEFT": (-1, 440, 2, 0.15), "BACK_RIGHT": (+1, 440, 2, 0.15),
+    "LEFT_NOW": (-1, 880, 1, 0.12), "RIGHT_NOW": (+1, 880, 1, 0.12),
+    "SHARP_LEFT_NOW": (-1, 880, 2, 0.20), "SHARP_RIGHT_NOW": (+1, 880, 2, 0.20),
+}
+
+
+def is_tone(name: str) -> bool:
+    return _family(name) in TONE_FAMILIES
+
+
 def _family(name):
     for fam in ("WRONG_WAY", "BACK", "NUDGE", "NOW", "SOON", "STRAIGHT", "NICE"):
         if fam in name:
@@ -115,6 +134,7 @@ class Message:
     token: Token
     t: float              # when speech starts
     duration: float
+    modality: str = "speech"   # "speech" or "tone"
 
     @property
     def end(self):
@@ -126,7 +146,10 @@ class GuidancePolicy:
     """Stateful rule-based policy. Call ``step(perception)`` at a fixed rate; it returns the
     message to start speaking now (or None). Higher-priority messages interrupt lower ones."""
     enable_fun: bool = True
+    tones: bool = False                                  # steering tokens as stereo tones
+    now_horizon: int = 32                                # tiles: horizon that triggers NOW (8/16/32)
     speaking: Message | None = None
+    toning: Message | None = None                        # tone channel (only used if tones)
     _last_said: dict = field(default_factory=dict)       # token family/name -> time
     _streak: dict = field(default_factory=dict)          # candidate token -> consecutive steps
     _wrong_since: float | None = None
@@ -150,12 +173,14 @@ class GuidancePolicy:
                 out.append("WRONG_WAY")
         else:
             self._wrong_since = None
-        if p.road_margin < 0 and p.steer_side:
+        if p.wrong_way_p > 0.5:
+            pass        # facing backwards: the bearing to the line ahead is ~180 deg, its sign arbitrary
+        elif p.road_margin < 0 and p.steer_side:
             out.append("BACK_RIGHT" if p.steer_side > 0 else "BACK_LEFT")
         elif p.steer_side and (0 <= p.road_margin < EDGE_MARGIN or
                                (p.moving and p.steer_angle is not None and abs(p.steer_angle) > CORRECT_ANGLE)):
             out.append("NUDGE_RIGHT" if p.steer_side > 0 else "NUDGE_LEFT")
-        c32, c16 = p.turn_class_32, p.turn_class_16
+        c32, c16 = getattr(p, f"turn_class_{self.now_horizon}"), p.turn_class_16
         if not p.moving:
             pass
         elif c32 != STRAIGHT:
@@ -198,6 +223,13 @@ class GuidancePolicy:
             if self._streak[name] < PERSIST or not self._allowed(name, p.t):
                 continue
             tok = TOKENS[name]
+            if self.tones and is_tone(name):
+                if busy and tok.priority > self.speaking.token.priority:
+                    continue                              # never over a more urgent spoken message
+                if self.toning is None or p.t >= self.toning.end + TONE_GAP \
+                        or tok.priority < self.toning.token.priority:
+                    return self._say(tok, p.t)
+                continue
             if busy and tok.priority >= self.speaking.token.priority:
                 continue                                  # wait; only more urgent interrupts
             return self._say(tok, p.t)
@@ -208,8 +240,12 @@ class GuidancePolicy:
         return None
 
     def _say(self, tok, t):
-        msg = Message(tok, t, speech_duration(tok))
-        self.speaking = msg
+        if self.tones and is_tone(tok.name):
+            msg = Message(tok, t, TONE_SPEC[tok.name][3], "tone")
+            self.toning = msg
+        else:
+            msg = Message(tok, t, speech_duration(tok))
+            self.speaking = msg
         self._last_said[tok.name] = t
         fam = _family(tok.name)
         if tok.direction and tok.priority >= 2:

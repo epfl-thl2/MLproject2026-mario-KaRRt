@@ -10,15 +10,20 @@ import numpy as np
 from smk.guidance import Message
 
 REACTION_MEAN, REACTION_SD, REACTION_MIN = 0.55, 0.12, 0.25   # seconds (auditory choice reaction)
+# Reaction to a lateralised tone (left ear -> steer left). Default: same as speech (conservative,
+# isolates the effect of shorter audio). A faster value is a sensitivity check, not a measurement.
+TONE_REACTION_FAST = (0.40, 0.10)
 TURN_HOLD = {False: 1.6, True: 2.6}       # max seconds a turn is held without "Straight"
 GENTLE_DUTY = 0.75                         # fraction of frames steering in a gentle turn
 NUDGE_TIME, BACK_TIME, UTURN_TIME, SLOW_TIME = 0.2, 0.35, 1.3, 0.6
 
 
 class BlindDriver:
-    def __init__(self, seed=0, fps=60, throttle=1.0):
-        """throttle: fraction of frames with the accelerator held (a cautious player drives slower)."""
+    def __init__(self, seed=0, fps=60, throttle=1.0, tone_reaction=(REACTION_MEAN, REACTION_SD)):
+        """throttle: fraction of frames with the accelerator held (a cautious player drives slower).
+        tone_reaction: (mean, sd) reaction delay to tone cues."""
         self.rng = np.random.default_rng(seed)
+        self.tone_reaction = tone_reaction
         self.throttle = throttle
         self.fps = fps
         self.pending = []       # (t_act, Message)
@@ -28,7 +33,8 @@ class BlindDriver:
         self.heard = 0
 
     def hear(self, msg: Message):
-        delay = max(REACTION_MIN, self.rng.normal(REACTION_MEAN, REACTION_SD))
+        mean, sd = self.tone_reaction if msg.modality == "tone" else (REACTION_MEAN, REACTION_SD)
+        delay = max(REACTION_MIN, self.rng.normal(mean, sd))
         self.pending.append((msg.end + delay, msg))
 
     def _apply(self, msg, t):
