@@ -86,6 +86,6 @@ Default name: `<model>-s<n_stack>-<timestamp>`, e.g. `cnn-s4-20261125-143000`.
 
 - One track only: results measure generalisation to new *runs* of Mario Circuit 1, not to new tracks.
 - The best epoch is selected on the validation runs and reported on the same runs, which is slightly optimistic; final results need a separate test set (held-out tracks).
-- On Mario Circuit 1 the `sharp_left` / `sharp_right` classes never occur at 8 tiles (a ≥ 60° turn does not fit in 8 tiles), so `turn_class_8` effectively has 3 classes; macro-F1 averages only the classes present, and the printed table shows `n/a` for absent ones.
+- The results above use the first label version, where the turn thresholds were the same at every horizon (15° / 60°), so `sharp_left` / `sharp_right` never occurred at 8 tiles on Mario Circuit 1. Since the team decision of Nov 26 the thresholds scale with the horizon (7.5° / 30° at 8 tiles, 15° / 60° at 16, 30° / 120° at 32; see [03_labels.md](03_labels.md)): regenerate the labels (`make_labels.py`) before training again; results with the two label versions are not comparable. Classes absent from a validation set still show `n/a` and are left out of macro-F1.
 - Loss weights, width and epochs are first choices, not tuned.
 - GPU kernels (mps / cuda) are not bit-for-bit deterministic; small run-to-run differences are expected.
