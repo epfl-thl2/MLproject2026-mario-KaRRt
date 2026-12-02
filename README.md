@@ -10,6 +10,7 @@ A real-time audio copilot that helps blind players play Super Mario Kart (SNES):
 - [Emulator go/no-go check](docs/02_emulator_check.md) — results on Apple Silicon, verified RAM map, setup instructions.
 - [Label generator](docs/03_labels.md) — reference lines, per-frame anticipation labels, checks.
 - [Plan Nov 26 – Dec 3](docs/06_plan_nov26_dec03.md) — this week's goals, decisions and tasks per person.
+- [Guidance layer](docs/07_guidance.md) — model ↔ guidance ↔ TTS interface, oracle, audio-only driver, closed-loop results.
 
 ## Setup
 
@@ -61,6 +62,8 @@ Episodes go to `data/raw/<player>/<state>/<timestamp>.npz` + `.json` (git-ignore
 - `scripts/record.py`, `scripts/rerender.py` — keyboard recorder and frame regeneration.
 - `scripts/make_start_states.py` — Time Trial start states for all 15 unlocked courses (`<Course>.TimeTrial`).
 - `scripts/make_reference.py`, `scripts/make_labels.py` — reference line per track (`--all` for every track), labels per episode.
+- `smk/guidance.py`, `smk/oracle.py`, `smk/blind_driver.py`, `scripts/closed_loop.py` — guidance policy, live RAM perception, audio-only driver, closed-loop evaluation.
+- `configs/splits.json` (`smk/splits.py`) — the frozen train / val / test tracks.
 - `references/` — committed reference lines (one per track).
 - `tests/` — `python -m pytest tests`.
 - `scripts/emulator_check/` — go/no-go scripts: render check, menu navigation, RAM check, lap record/replay, label sanity.

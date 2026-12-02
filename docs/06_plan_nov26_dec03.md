@@ -56,10 +56,11 @@ The ML side is ahead; data and the product side are behind. This week's two goal
 
 ### Kenza — labels, evaluation, guidance logic
 
-- [ ] Relabel with the threshold decision; references from the new clean human laps (`make_reference.py --episode … --lap N`). *(Fri)*
-- [ ] Split protocol (train / val / test tracks, players) as a small config read by everyone's scripts. *(Fri)*
-- [ ] **Oracle guidance**: the guidance policy fed with RAM labels instead of model outputs — first version of the guidance layer and the upper bound for every comparison. *(Mon–Tue)*
-- [ ] **Audio-only driver**: a scripted driver that only receives message tokens, with simulated reaction delay. First numbers: no guidance vs oracle guidance (lap completion, lap time, off-road time, messages / minute). *(Tue–Thu)*
+- [x] Relabel with the threshold decision *(done Dec 2)*
+- [ ] References for the 7 remaining tracks from clean human laps (`make_reference.py --episode … --lap N`) — waiting for recordings
+- [x] Split protocol (train / val / test tracks, players) as a small config read by everyone's scripts. *(Fri)*
+- [x] **Oracle guidance**: the guidance policy fed with RAM labels instead of model outputs — first version of the guidance layer and the upper bound for every comparison. *(Mon–Tue)*
+- [x] **Audio-only driver**: a scripted driver that only receives message tokens, with simulated reaction delay. First numbers: no guidance vs oracle guidance (lap completion, lap time, off-road time, messages / minute). *(Tue–Thu)* → [results](07_guidance.md#5-first-results-dec-2-oracle-perception)
 - [ ] Report outline with one section per person. *(Thu)*
 
 ### Rita — models

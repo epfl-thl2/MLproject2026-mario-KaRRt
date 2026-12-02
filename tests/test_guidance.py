@@ -1,0 +1,97 @@
+"""Guidance policy, audio-only driver and online oracle."""
+import numpy as np
+import pytest
+
+from smk.blind_driver import BlindDriver
+from smk.guidance import LEFT, RIGHT, STRAIGHT, TOKENS, GuidancePolicy, Message, Perception
+
+
+def run_policy(frames, dt=1 / 15, **kw):
+    pol = GuidancePolicy(**kw)
+    said = []
+    for i, f in enumerate(frames):
+        m = pol.step(Perception(t=i * dt, **f))
+        if m:
+            said.append(m.token.name)
+    return said
+
+
+def frame(c8=STRAIGHT, c16=STRAIGHT, c32=STRAIGHT, warn=0.0, wrong=0.0, margin=5.0, **kw):
+    return dict(turn_class_8=c8, turn_class_16=c16, turn_class_32=c32, warning_p=warn,
+                wrong_way_p=wrong, road_margin=margin, **kw)
+
+
+def test_turn_is_announced_once_then_closed():
+    frames = ([frame()] * 10 + [frame(warn=1, next_turn_dir=-1)] * 30 + [frame(c32=LEFT)] * 15
+              + [frame(c16=LEFT, c32=LEFT, c8=LEFT)] * 20 + [frame()] * 20)
+    assert run_policy(frames) == ["LEFT_SOON", "LEFT_NOW", "STRAIGHT"]
+
+
+def test_no_turn_messages_while_standing():
+    assert run_policy([frame(c32=LEFT, c16=LEFT, c8=LEFT, moving=False)] * 60) == []
+
+
+def test_flicker_is_ignored():
+    # a one-step blip of a right turn never reaches the persistence threshold
+    frames = [frame()] * 5 + [frame(c32=RIGHT)] + [frame()] * 10
+    assert run_policy(frames) == []
+
+
+def test_wrong_way_interrupts_and_has_priority():
+    frames = [frame(c32=LEFT)] * 3 + [frame(c32=LEFT, wrong=1.0)] * 20
+    said = run_policy(frames)
+    assert said[0] == "LEFT_NOW" and "WRONG_WAY" in said
+
+
+def test_off_road_uses_steer_side():
+    said = run_policy([frame(margin=-3.0, steer_side=+1)] * 10)
+    assert said and said[0] == "BACK_RIGHT"
+
+
+def test_driver_reacts_only_after_speech_and_reaction():
+    drv = BlindDriver(seed=0)
+    msg = Message(TOKENS["LEFT_NOW"], t=1.0, duration=0.5)
+    drv.hear(msg)
+    assert "LEFT" not in drv.buttons(1.4, 84)          # still speaking
+    later = [drv.buttons(t, int(t * 60)) for t in np.arange(1.5, 3.0, 1 / 60)]
+    assert any("LEFT" in b for b in later)
+    first = next(i for i, b in enumerate(later) if "LEFT" in b) / 60 + 1.5
+    assert first >= 1.5 + 0.25                          # minimum reaction time
+
+
+def test_oracle_matches_offline_labels(tmp_path):
+    from smk.autopilot import Autopilot
+    from smk.env import GAME_DIR, RAM_VARS, action, make_env, physics_map
+    from smk.labels import HORIZONS, compute_labels
+    from smk.oracle import OracleLabeler
+    from smk.recording import Episode, load
+    from smk.reference import REFERENCE_DIR, Reference
+
+    state = "MarioCircuit1.TimeTrial"
+    if not (GAME_DIR / "rom.sfc").exists() or not (GAME_DIR / f"{state}.state").exists() \
+            or not (REFERENCE_DIR / "MarioCircuit1.npz").exists():
+        pytest.skip("ROM, start state or reference missing")
+    env = make_env(state=state)
+    env.reset()
+    ep = Episode(state=state, player="_test", buttons=env.unwrapped.buttons)
+    a = action(env)
+    obs, _, _, _, info = env.step(a)
+    ep.add(env, a, info, obs)
+    ap = Autopilot(physics_map(env))
+    for _ in range(60 * 20):
+        a = action(env, *ap.buttons(info))
+        obs, _, _, _, info = env.step(a)
+        ep.add(env, a, info, obs)
+    env.close()
+    episode = load(ep.save(tmp_path))
+    ref = Reference.load("MarioCircuit1")
+    offline = compute_labels(episode, ref)
+    oracle = OracleLabeler(ref, episode["physics_map"])
+    online = [oracle.update(dict(zip(RAM_VARS, row))) for row in episode["ram"]]
+    racing = offline["racing"]
+    exact = ["s", "road_margin", "wrong_way", "steer_to_line_8"] + [f"turn_class_{d}" for d in HORIZONS]
+    for key in exact:
+        got = np.array([o[key] for o in online], dtype=float)[racing]
+        assert np.allclose(got, offline[key][racing].astype(float)), key
+    warn = np.array([o["turn_warning"] for o in online])[racing]
+    assert np.mean(warn == offline["turn_warning"][racing]) > 0.85   # trailing vs centred speed

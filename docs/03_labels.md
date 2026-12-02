@@ -51,8 +51,9 @@ Units: tiles (1 tile = 8 px; the kart is ~1 tile wide), radians, seconds. Sign: 
 | `heading_error` | Kart heading − line heading, wrapped to ±π | misalignment, spins |
 | `wrong_way` | \|heading_error\| > 120° or RAM turned-around bit | "wrong way!" |
 | `turn_ahead_{8,16,32}` | Line heading at `s + d` − line heading at `s` | **main target**: what the track does ahead |
-| `turn_class_{8,16,32}` | `turn_ahead` → straight (< 15°) / left / right (15–60°) / sharp left / sharp right (≥ 60°) | classification head |
-| `steer_needed_{8,16,32}` | Line heading at `s + d` − **kart** heading | what the player must do now, also when off the line |
+| `turn_class_{8,16,32}` | `turn_ahead` → straight / left / right / sharp left / sharp right. Thresholds scale with the horizon (team decision Nov 26): turn / sharp = 7.5° / 30° at 8 tiles, 15° / 60° at 16, 30° / 120° at 32 | classification head |
+| `steer_needed_{8,16,32}` | Line heading at `s + d` − **kart** heading | align with the line's direction |
+| `steer_to_line_{8,16,32}` | Bearing from the kart to the line point `d` tiles ahead − kart heading | get back **to** the line (used by the guidance policy; added Dec 2) |
 | `next_turn_dist`, `next_turn_dir`, `next_turn_angle` | Distance along the line to the start of the next turn **whose start is ahead** (while inside a turn: the following one), its direction and total angle | anticipation |
 | `in_turn` | Currently inside a turn event | |
 | `speed` | Ground speed from RAM positions (tiles/s, 15-frame average) | |
