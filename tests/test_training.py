@@ -1,0 +1,173 @@
+"""Model and training tests on small synthetic runs (no ROM or recordings needed)."""
+import json
+
+import numpy as np
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from smk.dataset import IGNORE, Run  # noqa: E402
+from smk.models import HEADS, MAIN_HEAD, ConstantBaseline, Head, SmallCNN  # noqa: E402
+from smk.training import (MAX_POS_WEIGHT, TrainConfig, binary_metrics, class_metrics, evaluate,  # noqa: E402
+                          fit, make_balancing, masked_loss, positive_weight, seed_everything,
+                          total_loss)
+
+H, W = 16, 32
+
+
+def make_runs(n_runs=3, n=64, seed=0):
+    """Runs whose turn class is readable from the image (frame brightness = class)."""
+    rng = np.random.default_rng(seed)
+    runs = []
+    for k in range(n_runs):
+        cls = rng.integers(0, 5, n)
+        frames = np.repeat((cls * 50)[:, None, None, None], H * W * 3, axis=1).reshape(n, H, W, 3)
+        frames = frames.astype(np.uint8)
+        targets = {}
+        for d in (8, 16, 32):
+            targets[f"turn_class_{d}"] = cls.astype(np.int64)
+            targets[f"turn_ahead_{d}"] = (cls - 2).astype(np.float32) * 0.3
+        targets["turn_warning"] = (cls > 0).astype(np.float32)
+        targets["wrong_way"] = np.zeros(n, np.float32)
+        targets["road_margin"] = np.ones(n, np.float32)
+        targets["act_steer"] = np.where(cls == 1, 0, np.where(cls == 2, 2, 1)).astype(np.int64)
+        runs.append(Run(f"run{k}", "p", "A", frames, np.arange(n), np.ones(n, bool), targets))
+    return runs
+
+
+# ---------------------------------------------------------------- metrics
+
+def test_class_metrics():
+    y_true = np.array([0, 0, 0, 1, 1, 2])
+    y_pred = np.array([0, 0, 1, 1, 1, 0])
+    m = class_metrics(y_true, y_pred, n_classes=3)
+    assert m["confusion"] == [[2, 1, 0], [0, 2, 0], [1, 0, 0]]
+    assert m["accuracy"] == pytest.approx(4 / 6)
+    assert m["macro_f1"] == pytest.approx((2 / 3 + 0.8 + 0) / 3)    # F1 per class: 2/3, 0.8, 0
+
+
+def test_class_metrics_reports_every_class_but_averages_present_ones():
+    m = class_metrics(np.array([0, 0, 1]), np.array([0, 0, 2]), n_classes=5)
+    assert len(m["f1"]) == len(m["support"]) == 5 and np.array(m["confusion"]).shape == (5, 5)
+    assert m["macro_f1"] == pytest.approx((1.0 + 0.0) / 2)            # classes 0 and 1 only
+
+
+def test_macro_f1_penalises_majority_predictor():
+    y_true = np.array([0] * 8 + [1, 2])
+    m = class_metrics(y_true, np.zeros_like(y_true), n_classes=3)
+    assert m["accuracy"] == pytest.approx(0.8) and m["macro_f1"] < 0.35
+
+
+def test_binary_metrics():
+    m = binary_metrics(np.array([1, 1, 0, 0], bool), np.array([1, 0, 1, 0], bool))
+    assert m["precision"] == m["recall"] == m["f1"] == pytest.approx(0.5)
+
+
+# ---------------------------------------------------------------- losses
+
+def test_masked_loss_skips_ignored_and_nan():
+    head = Head("c", "class", 3)
+    logits = torch.randn(4, 3)
+    assert masked_loss(head, logits, torch.full((4,), IGNORE)) is None
+    target = torch.tensor([0, IGNORE, 2, IGNORE])
+    expected = torch.nn.functional.cross_entropy(logits[[0, 2]], target[[0, 2]])
+    assert torch.allclose(masked_loss(head, logits, target), expected)
+
+    reg = Head("r", "regression")
+    pred, t = torch.tensor([1.0, 2.0, 3.0]), torch.tensor([1.0, float("nan"), 5.0])
+    assert torch.allclose(masked_loss(reg, pred, t),
+                          torch.nn.functional.smooth_l1_loss(pred[[0, 2]], t[[0, 2]]))
+
+
+def test_binary_loss_uses_pos_weight():
+    head = Head("b", "binary")
+    logits, target = torch.tensor([0.3, -1.0, 2.0]), torch.tensor([1.0, 0.0, float("nan")])
+    pos_weight = torch.tensor(4.0)
+    expected = torch.nn.functional.binary_cross_entropy_with_logits(logits[:2], target[:2],
+                                                                    pos_weight=pos_weight)
+    assert torch.allclose(masked_loss(head, logits, target, pos_weight), expected)
+
+
+def test_positive_weight_and_balancing():
+    runs = make_runs()
+    for r in runs:
+        r.targets["wrong_way"][:] = 0.0
+        r.targets["wrong_way"][:4] = 1.0                       # 4 positives out of 64 per run
+    assert positive_weight(runs, "wrong_way") == pytest.approx(15.0)
+    runs[0].targets["wrong_way"][:] = 0.0
+    runs[1].targets["wrong_way"][:] = 0.0
+    runs[2].targets["wrong_way"][:] = 0.0
+    runs[2].targets["wrong_way"][0] = 1.0                       # 1 / 192: capped
+    assert positive_weight(runs, "wrong_way") == MAX_POS_WEIGHT
+    balancing = make_balancing(runs, device="cpu")
+    assert set(balancing) == {h.name for h in HEADS if h.balanced}
+    assert balancing[MAIN_HEAD].shape == (5,) and balancing["wrong_way"].ndim == 0
+
+
+def test_total_loss_weights_heads():
+    heads = (Head("a", "regression", weight=1.0), Head("b", "regression", weight=0.5))
+    out = {"a": torch.tensor([1.0]), "b": torch.tensor([1.0])}
+    tgt = {"a": torch.tensor([0.0]), "b": torch.tensor([float("nan")])}
+    total, parts = total_loss(out, tgt, heads)
+    assert set(parts) == {"a"} and float(total) == pytest.approx(0.5)   # smooth L1(1) = 0.5
+
+
+# ---------------------------------------------------------------- models
+
+@pytest.mark.parametrize("n_stack", [1, 4])
+def test_small_cnn_output_shapes(n_stack):
+    model = SmallCNN(n_stack=n_stack)
+    out = model(torch.zeros(2, 3 * n_stack, 56, 128))
+    for h in HEADS:
+        assert out[h.name].shape == ((2, h.n_classes) if h.kind == "class" else (2,))
+
+
+def test_constant_baseline_predicts_majority():
+    runs = make_runs()
+    model = ConstantBaseline(runs)
+    out = model(torch.zeros(3, 3, H, W))
+    majority = np.bincount(np.concatenate([r.targets[MAIN_HEAD] for r in runs])).argmax()
+    assert (out[MAIN_HEAD].argmax(-1) == int(majority)).all()
+    assert not any(p.requires_grad for p in model.parameters())
+
+
+# ---------------------------------------------------------------- training
+
+def test_small_cnn_learns_a_readable_label():
+    seed_everything(0)
+    runs = make_runs(n_runs=1, n=64)
+    from smk.dataset import SMKDataset
+    loader = torch.utils.data.DataLoader(SMKDataset(runs), batch_size=64)
+    model = SmallCNN(width=8, dropout=0.0)
+    opt = torch.optim.Adam(model.parameters(), lr=1e-2)
+    for _ in range(60):
+        for x, y in loader:
+            loss, _ = total_loss(model(x), y)
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+    acc = evaluate(model, loader, torch.device("cpu"))[MAIN_HEAD]["accuracy"]
+    assert acc > 0.9
+
+
+def test_fit_writes_outputs(tmp_path):
+    runs = make_runs()
+    cfg = TrainConfig(epochs=2, batch_size=16, width=8, device="cpu", val_runs=["run2"])
+    val = fit(SmallCNN(width=8), runs[:2], runs[2:], cfg, tmp_path / "out", tmp_path / "ckpt")
+    assert {"macro_f1", "confusion"} <= set(val[MAIN_HEAD])
+    assert (tmp_path / "ckpt" / "best.pt").exists()
+    lines = (tmp_path / "out" / "metrics.jsonl").read_text().splitlines()
+    summary = json.loads((tmp_path / "out" / "summary.json").read_text())
+    assert len(lines) == 2 and summary["val_runs"] == ["run2"]
+
+
+def test_fit_constant_baseline(tmp_path):
+    runs = make_runs()
+    cfg = TrainConfig(model="constant", device="cpu")
+    val = fit(ConstantBaseline(runs[:2]), runs[:2], runs[2:], cfg, tmp_path / "out", tmp_path / "ckpt")
+    assert 0.0 <= val[MAIN_HEAD]["macro_f1"] <= 1.0
+
+
+def test_code_version_outside_git(tmp_path):
+    from smk.training import code_version
+    assert code_version(tmp_path) == {"commit": None, "dirty": None}

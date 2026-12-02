@@ -1,0 +1,91 @@
+# Training and baselines
+
+*Code: `smk/models.py`, `smk/training.py`, `scripts/train.py`. Tests: `tests/test_training.py` (synthetic runs).*
+
+Implements the first baselines of §3 Q4–Q5 of the [technical assessment](01_technical_assessment.md) on the samples of [04_dataset.md](04_dataset.md).
+
+```bash
+VAL=(20261124-153813 20261124-164733 20261124-183442)
+.venv/bin/python scripts/train.py --model constant --val-runs "${VAL[@]}"
+.venv/bin/python scripts/train.py --model cnn --n-stack 1 --val-runs "${VAL[@]}"
+.venv/bin/python scripts/train.py --model cnn --n-stack 4 --val-runs "${VAL[@]}"
+```
+
+These train M0, M1 and M2. Use the array form `VAL=(...)` with `"${VAL[@]}"`: it works in both zsh (the macOS default shell) and bash, whereas zsh does not split a plain string variable into separate names.
+
+## 1. Models
+
+| Model | Input | Description |
+|---|---|---|
+| **M0** `ConstantBaseline` | none | Training majority class (class heads), majority value (binary heads), mean (regression heads). The floor every model must beat. |
+| **M1** `SmallCNN(n_stack=1)` | 1 frame, 3 × 56 × 128 | 4 stride-2 conv blocks (5×5 then 3×3, 32-64-128-128 channels, BatchNorm, ReLU) → global average pooling → dropout → heads. ~0.25 M parameters. |
+| **M2** `SmallCNN(n_stack=4)` | 4 frames, 12 × 56 × 128 | Same network; only the first layer differs. Consecutive 15 Hz frames show motion (speed, rotation, drift). |
+
+M3 (CNN → GRU) and M4 (frozen pretrained encoder) follow the same multi-head interface.
+
+## 2. Heads and losses
+
+One shared encoder, one linear head per target (assessment §3 Q5):
+
+| Head | Kind | Loss | Balanced | Weight | Role |
+|---|---|---|---|---|---|
+| `turn_class_{8,16,32}` | 5 classes | cross-entropy | class weights | 1 | main (`turn_class_16` = headline metric and model selection) |
+| `turn_ahead_{8,16,32}` | angle (rad) | smooth L1 | – | 1 | main |
+| `turn_warning` | binary | BCE | – (~37 % positives) | 1 | main |
+| `wrong_way` | binary | BCE | `pos_weight` | 0.5 | secondary |
+| `road_margin` | tiles | smooth L1 | – | 0.2 | secondary |
+| `act_steer` | 3 classes | cross-entropy | class weights | 0.2 | auxiliary (behaviour cloning) |
+
+**Balancing** (`Head.balanced`, `make_balancing`): class heads get inverse-frequency class weights computed on the training runs (mirror-aware when mirroring is on); binary heads get `pos_weight = negatives / positives`, capped at 20. Without it the rare wrong-way frames (~3 % of training) were mostly predicted as "not wrong way" (recall ~10 % in the first runs).
+
+Each loss uses only the non-masked samples of the batch (`IGNORE` / NaN from the dataset masks), so e.g. Tab-flagged frames do not train `act_steer` and frames far from the line do not train `turn_class_*`.
+
+## 3. Training
+
+AdamW (lr 1e-3, weight decay 1e-4), cosine learning-rate schedule, 15 epochs, batch 128, mirror augmentation p = 0.5, seed 0. After every epoch the model is evaluated on the validation runs; the epoch with the best `turn_class_16` macro-F1 is kept. Device: Apple GPU (`mps`) when available, else CUDA, else CPU. All settings are command-line options (`--help`) and saved with each run.
+
+**Validation runs.** Pass them explicitly (`--val-runs`). Current temporary set: 2 clean runs + 1 wrong-way run (the other wrong-way run stays in training). Recovery and pipe-bump runs exist only once each and stay in training until a second run of each is recorded.
+
+## 4. Seeds and comparison
+
+A single training run is noisy (validation macro-F1 can swing by several points between epochs and seeds). To compare models, train each configuration with several seeds and report mean ± standard deviation:
+
+```bash
+VAL=(20261124-153813 20261124-164733 20261124-183442)
+for seed in 0 1 2; do
+  .venv/bin/python scripts/train.py --model cnn --n-stack 1 --seed $seed --val-runs "${VAL[@]}"
+  .venv/bin/python scripts/train.py --model cnn --n-stack 4 --seed $seed --val-runs "${VAL[@]}"
+done
+.venv/bin/python scripts/compare_runs.py --out runs/compare.md
+```
+
+`compare_runs.py` (`smk/results.py`) groups runs whose configuration differs only by the seed and prints a Markdown table, warning if the runs do not share the same validation runs. Each run also records its **code version** in `config.json` (git commit + whether there were uncommitted changes); runs from different code are never averaged together, and the table labels each group with its commit (e.g. `cnn-s4 @e840aa4`). Without it, a run trained before a loss change was once averaged with runs trained after it.
+
+## 5. Metrics
+
+| Target | Metrics |
+|---|---|
+| turn classes | accuracy, **macro-F1** (mean F1 over the classes present in the validation data, so rare classes count as much as frequent ones), per-class precision / recall / F1, confusion matrix |
+| turn angle | mean absolute error (degrees) |
+| warning, wrong way | precision, recall, F1 of the positive class |
+| steering | accuracy, macro-F1 |
+
+All metrics are computed with `sklearn.metrics`, always with the explicit class list, so every class is reported even when absent from a validation set.
+
+## 6. Outputs (git-ignored)
+
+```
+runs/train/<name>/      config.json, metrics.jsonl (one line per epoch), summary.json (best epoch),
+                        confusion_turn_class_{8,16,32}.png (row-normalised)
+checkpoints/<name>/     best.pt  {"model": state_dict, "config": ..., "epoch": ...}
+```
+
+Default name: `<model>-s<n_stack>-<timestamp>`, e.g. `cnn-s4-20261125-143000`.
+
+## 7. Limitations
+
+- One track only: results measure generalisation to new *runs* of Mario Circuit 1, not to new tracks.
+- The best epoch is selected on the validation runs and reported on the same runs, which is slightly optimistic; final results need a separate test set (held-out tracks).
+- The results above use the first label version, where the turn thresholds were the same at every horizon (15° / 60°), so `sharp_left` / `sharp_right` never occurred at 8 tiles on Mario Circuit 1. Since the team decision of Nov 26 the thresholds scale with the horizon (7.5° / 30° at 8 tiles, 15° / 60° at 16, 30° / 120° at 32; see [03_labels.md](03_labels.md)): regenerate the labels (`make_labels.py`) before training again; results with the two label versions are not comparable. Classes absent from a validation set still show `n/a` and are left out of macro-F1.
+- Loss weights, width and epochs are first choices, not tuned.
+- GPU kernels (mps / cuda) are not bit-for-bit deterministic; small run-to-run differences are expected.

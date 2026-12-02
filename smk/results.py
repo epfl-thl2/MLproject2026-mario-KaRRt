@@ -1,0 +1,102 @@
+"""Collect training runs (runs/train/<name>/summary.json) and compare them across seeds.
+
+A *group* is a set of runs with the same configuration AND the same code (git commit + whether
+it had uncommitted changes, saved by smk.training.code_version) except the seed and the device;
+the comparison reports the mean and standard deviation of each metric over the seeds of a group.
+Runs from different code are never averaged together, even with identical settings.
+"""
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from smk.dataset import REPO
+
+TRAIN_DIR = REPO / "runs" / "train"
+NOT_IN_GROUP_KEY = {"seed", "device"}
+
+# (column label, head, metric) of the comparison table
+METRICS = [
+    ("F1@8", "turn_class_8", "macro_f1"),
+    ("F1@16", "turn_class_16", "macro_f1"),
+    ("F1@32", "turn_class_32", "macro_f1"),
+    ("acc@16", "turn_class_16", "accuracy"),
+    ("warn F1", "turn_warning", "f1"),
+    ("MAE@16 (deg)", "turn_ahead_16", "mae_deg"),
+    ("wrong-way F1", "wrong_way", "f1"),
+    ("steer acc", "act_steer", "accuracy"),
+]
+
+
+@dataclass
+class RunResult:
+    name: str
+    config: dict
+    summary: dict
+
+    @property
+    def group_key(self) -> str:
+        cfg = {k: v for k, v in self.config.items() if k not in NOT_IN_GROUP_KEY}
+        return json.dumps(cfg, sort_keys=True)
+
+    @property
+    def label(self) -> str:
+        """e.g. 'cnn-s4 @e840aa4' ('+dirty' = uncommitted changes, no '@' = code not recorded)."""
+        code = self.config.get("code") or {}
+        commit = f" @{code['commit'][:7]}" if code.get("commit") else ""
+        dirty = "+dirty" if code.get("dirty") else ""
+        return f"{self.config['model']}-s{self.config['n_stack']}{commit}{dirty}"
+
+    def metric(self, head: str, key: str) -> float:
+        return float(self.summary["val"][head][key])
+
+
+def load_results(names=None, train_dir: Path = TRAIN_DIR) -> list[RunResult]:
+    """Finished runs (those with a summary.json), optionally restricted to ``names``."""
+    results = []
+    for summary_path in sorted(Path(train_dir).glob("*/summary.json")):
+        run_dir = summary_path.parent
+        if names and run_dir.name not in names:
+            continue
+        config = json.loads((run_dir / "config.json").read_text())
+        results.append(RunResult(run_dir.name, config, json.loads(summary_path.read_text())))
+    return results
+
+
+def group_by_config(results: list[RunResult]) -> dict[str, list[RunResult]]:
+    groups = defaultdict(list)
+    for r in results:
+        groups[r.group_key].append(r)
+    return dict(groups)
+
+
+def compare(results: list[RunResult], metrics=METRICS) -> list[dict]:
+    """One row per configuration: label, seeds, and (mean, std) of every metric over the seeds."""
+    rows = []
+    for runs in group_by_config(results).values():
+        row = {"label": runs[0].label, "seeds": sorted(r.config["seed"] for r in runs),
+               "val_runs": runs[0].config.get("val_runs", [])}
+        for column, head, key in metrics:
+            values = np.array([r.metric(head, key) for r in runs])
+            row[column] = (float(values.mean()), float(values.std(ddof=1)) if len(values) > 1 else 0.0)
+        rows.append(row)
+    return sorted(rows, key=lambda row: row["label"])
+
+
+def format_table(rows: list[dict], metrics=METRICS) -> str:
+    """Markdown table with mean ± std over seeds."""
+    header = ["model", "seeds"] + [column for column, _, _ in metrics]
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    for row in rows:
+        cells = [row["label"], str(len(row["seeds"]))]
+        for column, _, _ in metrics:
+            mean, std = row[column]
+            precision = 1 if column.startswith("MAE") else 3
+            cells.append(f"{mean:.{precision}f} ± {std:.{precision}f}" if len(row["seeds"]) > 1
+                         else f"{mean:.{precision}f}")
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
