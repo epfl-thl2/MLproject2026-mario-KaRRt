@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from smk.env import GAME_MODE_RACE, RAM_VARS, REPO, make_env, physics_map, rom_sha
+from smk.track import SURFACE_ROAD, surface_category
 
 DATA_DIR = REPO / "data" / "raw"
 HASH_EVERY = 60
@@ -72,7 +73,8 @@ class Episode:
             "seconds": round(len(self) / 60, 1),
             "laps_completed": int(max(0, lap.max() - 128)) if (lap >= 128).any() else 0,
             "race_frames": int(race.sum()),
-            "on_road_fraction": round(float((surface == 64).mean()), 3) if race.any() else None,
+            "on_road_fraction": round(float((surface_category(surface) == SURFACE_ROAD).mean()), 3)
+            if race.any() else None,
             "flagged_frames": int(np.sum(self.flags)),
         }
 
