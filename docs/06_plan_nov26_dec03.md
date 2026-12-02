@@ -26,7 +26,7 @@ The ML side is ahead; data and the product side are behind. This week's two goal
 
 1. **Merge Rita's PRs** (#1, then #2) so everyone builds on the same code.
 2. **Freeze the test tracks** before running more experiments, so we cannot tune on them by accident. Proposal:
-   - Train: Mario Circuit 1, Donut Plains 1, Ghost Valley 1, Choco Island 1, Bowser Castle 2
+   - Train: Mario Circuit 1, Donut Plains 1, Ghost Valley 1, Choco Island 1, Bowser Castle 2 (+ Bowser Castle 1 and 3, added Dec 2 once their references existed)
    - Validation: Ghost Valley 2
    - **Test (untouched until the end): Mario Circuit 2, Vanilla Lake 1** — one familiar theme, one unseen theme (ice)
    - Three players also allow a leave-one-player-out check.

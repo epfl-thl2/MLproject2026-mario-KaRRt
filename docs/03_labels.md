@@ -36,7 +36,9 @@ Start states for all 15 courses available in a new game (Mushroom, Flower and St
 | Ghost Valley 2 | 1 | 421 | 10 (5 L / 5 R) | autopilot, 96.2 % |
 | Bowser Castle 2 | 3 | 659 | 18 (8 L / 10 R) | autopilot, 98.9 % |
 | Vanilla Lake 1 | 12 | 318 | 12 (4 L / 8 R) | autopilot, 99.4 % |
-| Bowser Castle 1, Bowser Castle 3, Choco Island 2, Donut Plains 2, Koopa Beach 1, Mario Circuit 3, Mario Circuit 4 | 17, 9, 10, 2, 13, 0, 14 | – | – | **no clean autopilot lap** (stuck, < 95 % on road, or spins): needs a clean human lap, `make_reference.py --episode <run> --lap N` |
+| Bowser Castle 1 | 17 | 543 | 10 | Kenza's lap (run 20261202-150343, lap 2), 99.3 % |
+| Bowser Castle 3 | 9 | 537 | 10 | Kenza's lap (run 20261202-153934, lap 2), 99.7 % |
+| Choco Island 2, Donut Plains 2, Koopa Beach 1, Mario Circuit 3, Mario Circuit 4 | 10, 2, 13, 0, 14 | – | – | **no clean autopilot lap** (stuck, < 95 % on road, or spins): needs a clean human lap, `make_reference.py --episode <run> --lap N` |
 
 Mario Circuit 2's road map shows a gap where the line crosses it; the kart is on road / jump / boost surfaces there (checked), so it is a crossing, not a shortcut.
 
@@ -84,4 +86,4 @@ Units: tiles (1 tile = 8 px; the kart is ~1 tile wide), radians, seconds. Sign: 
 - `turn_warning` is true for ~28 % of racing frames on this short, twisty track. Deciding *what to say* and *when* (cool-downs, priorities) belongs to the guidance layer, not the labels.
 - Distance horizons (8/16/32 tiles) and thresholds (15°/60°, 1–3 s window) are first guesses in `smk/labels.py`; revisit once we measure human reaction and TTS latency.
 - **Perception→action lag analysis** (§4.5 of the assessment) needs more human data; the BC targets are stored unshifted so the lag can be chosen at training time.
-- 8 of 15 tracks have a reference (table above); the other 7 need one clean human lap each. Some tracks have pits/jumps (Lakitu respawns): projection handles jumps via the far-match rule, but this is untested on recorded data.
+- 10 of 15 tracks have a reference (table above); the other 5 need one clean human lap each. Some tracks have pits/jumps (Lakitu respawns): projection handles jumps via the far-match rule, but this is untested on recorded data.

@@ -1,7 +1,8 @@
 {
   "frozen_on": "2026-11-26",
   "note": "Frozen before multi-track experiments. Test tracks are not used for training, model selection or tuning until the final evaluation.",
-  "train_tracks": ["MarioCircuit1", "DonutPlains1", "GhostValley1", "ChocoIsland1", "BowserCastle2"],
+  "changes": ["2026-12-02: BowserCastle1 and BowserCastle3 added to train (new references from human laps); val and test unchanged."],
+  "train_tracks": ["MarioCircuit1", "DonutPlains1", "GhostValley1", "ChocoIsland1", "BowserCastle1", "BowserCastle2", "BowserCastle3"],
   "val_tracks": ["GhostValley2"],
   "test_tracks": ["MarioCircuit2", "VanillaLake1"],
   "players": ["kenza", "rita", "rihab"]
