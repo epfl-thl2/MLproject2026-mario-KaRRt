@@ -75,15 +75,18 @@ Test tracks are refused unless `--final`. Metrics: progress along the line (laps
 | Choco Island 1 | train | 0.17 | −0.23 ± 0.44 (0/3) | 79 % | 33 % | 53 | 5.11 |
 | Bowser Castle 2 | train | 0.22 | 0.69 ± 0.04 (0/3) | 4 % | 0 % | 54 | 0.59 |
 | Ghost Valley 2 | val | 1.14 | 1.39 ± 0.12 (3/3) | 11 % | 5 % | 46 | 2.52 |
+| Bowser Castle 1 *(added Dec 2)* | train | 0.14 | 0.63 ± 0.10 (0/3) | 4 % | 10 % | 58 | 1.84 |
+| Bowser Castle 3 *(added Dec 2)* | train | 0.05 | 0.93 ± 0.09 (1/3) | 5 % | 0 % | 54 | 1.21 |
 
 *Progress in laps along the reference line in 90 s (negative = net backwards). Mean ± std over seeds.*
 
 **What this shows**
 
 1. **Guidance helps on open tracks** (Mario Circuit 1: 0.07 → 0.72 laps; Donut Plains 1: 0.14 → 0.63), but the driver is still off road most of the time and rarely completes a lap.
-2. **On walled tracks it adds little**: on Ghost Valley and Bowser Castle the walls steer a kart that just holds the accelerator (no guidance already completes a lap on Ghost Valley).
+2. **On Ghost Valley it adds little**: the walls steer a kart that just holds the accelerator (no guidance already completes a lap). Bowser Castle is walled too, but guidance still helps there (point 5).
 3. **Latency is the bottleneck.** Speech + reaction ≈ 1.3 s ≈ 26 tiles at full speed — longer than many turns. Moving `NOW` from the 8- to the 32-tile horizon, shortening phrases ("Left!") and adding heading corrections each helped (Mario Circuit 1 progress 0.38 → 0.72 during development), but a speech-only copilot cannot steer a full-speed kart. Lowering throttle by pulsing the accelerator made things worse (the kart barely moves).
 4. **The copilot talks too much**: ~50 messages/min, **78 % of them corrections** (`NUDGE` / `BACK`). Fine for a simulated driver, too much for a person.
+5. **Bowser Castle 1 and 3** (references from Kenza's laps, run Dec 2): guidance helps clearly (0.14 → 0.63 and 0.05 → 0.93 laps), as on Bowser Castle 2 (0.22 → 0.69): the Bowser Castle walls do not steer the kart around its corners. But the driver still does not finish a lap in 90 s except once; for comparison Kenza drives these tracks at ~25–35 s per lap (~3 laps in 90 s). The message mix is even more correction-heavy (85–88 % `NUDGE` / `BACK`), and on Bowser Castle 1 two of the three seeds turn the wrong way for a while (10 % of moving time).
 
 **Caveats:** one simulated driver model; 3 seeds; 90 s; the autopilot ceiling itself fails on Bowser Castle 2. These are development numbers on train/val tracks, not final results.
 
