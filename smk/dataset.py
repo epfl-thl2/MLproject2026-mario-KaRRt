@@ -72,6 +72,12 @@ MIRROR_STEER = _mirror_permutation(STEER_CLASSES)  # [2, 1, 0]
 CLASS_TARGETS = {f"turn_class_{d}": MIRROR_TURN for d in HORIZONS} | {"act_steer": MIRROR_STEER}
 SIGNED_TARGETS = ({f"turn_ahead_{d}" for d in HORIZONS} | {f"steer_needed_{d}" for d in HORIZONS})
 
+# Per-frame label values kept in Run.info for analysis and for the guidance / audio side (not training
+# targets, not mirrored). next_turn_*: the next turn whose start is ahead (direction -1 left / +1 right,
+# total angle in rad, distance along the line in tiles); in_turn: inside a turn event (docs/03_labels.md).
+INFO_KEYS = ("s", "lateral_offset", "heading_error", "speed", "time_to_turn", "next_turn_dist",
+             "next_turn_dir", "next_turn_angle", "in_turn", "surface_cat", "flags")
+
 
 @dataclass
 class RunFiles:
@@ -226,8 +232,7 @@ def load_run(files: RunFiles, factor: int = DEFAULT_FACTOR, max_offset: float = 
     targets["act_accel"] = masked("act_accel", bc)
     targets["act_brake"] = masked("act_brake", bc)
 
-    info = {k: at[k] for k in ("s", "lateral_offset", "heading_error", "speed", "time_to_turn",
-                               "surface_cat", "flags")}
+    info = {k: at[k] for k in INFO_KEYS}
     info.update(geo=geo, bc=bc)
     return Run(files.name, files.player, files.track, frames, idx, valid, targets, info)
 
