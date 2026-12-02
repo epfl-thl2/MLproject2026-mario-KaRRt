@@ -9,6 +9,7 @@ A real-time audio copilot that helps blind players play Super Mario Kart (SNES):
 - [Technical assessment & plan](docs/01_technical_assessment.md) — prior work (MariFlow, TensorKart), emulator choice, architecture, label design, evaluation, roadmap.
 - [Emulator go/no-go check](docs/02_emulator_check.md) — results on Apple Silicon, verified RAM map, setup instructions.
 - [Label generator](docs/03_labels.md) — reference lines, per-frame anticipation labels, checks.
+- [Dataset loader](docs/04_dataset.md) — frames ↔ labels alignment, masks, mirror augmentation, splits.
 - [Plan Nov 26 – Dec 3](docs/06_plan_nov26_dec03.md) — this week's goals, decisions and tasks per person.
 - [Guidance layer](docs/07_guidance.md) — model ↔ guidance ↔ TTS interface, oracle, audio-only driver, closed-loop results.
 
@@ -58,10 +59,11 @@ Episodes go to `data/raw/<player>/<state>/<timestamp>.npz` + `.json` (git-ignore
 ## Layout
 
 - `integration/SuperMarioKart-Snes-v0/` — our stable-retro game integration (RAM variables, ROM hash).
-- `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`), track surfaces (`track.py`), RAM autopilot (`autopilot.py`), reference lines (`reference.py`), labels (`labels.py`).
+- `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`), track surfaces (`track.py`), RAM autopilot (`autopilot.py`), reference lines (`reference.py`), labels (`labels.py`), training data (`dataset.py`).
 - `scripts/record.py`, `scripts/rerender.py` — keyboard recorder and frame regeneration.
 - `scripts/make_start_states.py` — Time Trial start states for all 15 unlocked courses (`<Course>.TimeTrial`).
 - `scripts/make_reference.py`, `scripts/make_labels.py` — reference line per track (`--all` for every track), labels per episode.
+- `scripts/check_dataset.py` — dataset sizes, class balance and labelled sample images.
 - `smk/guidance.py`, `smk/oracle.py`, `smk/blind_driver.py`, `scripts/closed_loop.py` — guidance policy, live RAM perception, audio-only driver, closed-loop evaluation.
 - `configs/splits.json` (`smk/splits.py`) — the frozen train / val / test tracks.
 - `references/` — committed reference lines (one per track).
