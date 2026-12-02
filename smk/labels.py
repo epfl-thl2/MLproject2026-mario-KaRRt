@@ -17,8 +17,10 @@ from smk.track import (POS_PER_TILE, heading_from_direction, sample, signed_road
 
 LABEL_DIR = REPO / "data" / "labels"
 HORIZONS = (8, 16, 32)               # look-ahead distances along the line (tiles)
-TURN_THRESH = np.deg2rad(15)         # |heading change ahead| below this = straight
-SHARP_THRESH = np.deg2rad(60)        # at or above this = sharp
+# Turn-class thresholds scale with the horizon (team decision, Nov 26): fixed *average curvature*,
+# set by the 16-tile values 15 deg (turn) and 60 deg (sharp). -> 7.5/30 deg at 8 tiles, 30/120 at 32.
+TURN_RATE = np.deg2rad(15) / 16      # rad per tile: below this average rate = straight
+SHARP_RATE = np.deg2rad(60) / 16     # rad per tile: at or above = sharp
 WARN_WINDOW = (1.0, 3.0)             # seconds: "turn coming" target window
 PROJ_WINDOW = 30.0                   # tiles: continuity window for projection onto the line
 PROJ_JUMP_MARGIN = 4.0               # tiles: take a far match only if it is this much closer
@@ -28,13 +30,19 @@ MAX_TIME = 99.0
 TURN_CLASSES = ["straight", "left", "right", "sharp_left", "sharp_right"]
 
 
-def turn_class(delta):
-    """Heading change ahead (rad) -> class index into TURN_CLASSES."""
+def turn_thresholds(horizon):
+    """(turn, sharp) heading-change thresholds in radians for a look-ahead of `horizon` tiles."""
+    return TURN_RATE * horizon, SHARP_RATE * horizon
+
+
+def turn_class(delta, horizon=16):
+    """Heading change ahead (rad) over `horizon` tiles -> class index into TURN_CLASSES."""
     delta = np.asarray(delta)
     a = np.abs(delta)
+    turn_thresh, sharp_thresh = turn_thresholds(horizon)
     cls = np.zeros(delta.shape, dtype=np.int8)
-    turning = a >= TURN_THRESH
-    sharp = a >= SHARP_THRESH
+    turning = a >= turn_thresh
+    sharp = a >= sharp_thresh
     right = delta > 0
     cls[turning & ~right] = 1
     cls[turning & right] = 2
@@ -43,24 +51,40 @@ def turn_class(delta):
     return cls
 
 
+def project_point(ref, p, prev=None):
+    """Index of the reference point matching position p (tiles), given the previous match
+    (continuity: stay within PROJ_WINDOW unless a far point is PROJ_JUMP_MARGIN closer)."""
+    d = np.hypot(*(ref.xy - p).T)
+    g = int(np.argmin(d))
+    if prev is None:
+        return g
+    L = ref.length
+    ds = np.abs((ref.s - ref.s[prev] + L / 2) % L - L / 2)
+    local = np.flatnonzero(ds <= PROJ_WINDOW)
+    loc = int(local[np.argmin(d[local])])
+    return g if d[g] < d[loc] - PROJ_JUMP_MARGIN else loc
+
+
 def project(ref, xy):
     """Project positions (N, 2) onto the reference loop with temporal continuity.
     Returns arc length s (N,) in [0, L) and index of the matched line point."""
-    L = ref.length
-    s_out = np.empty(len(xy))
     idx_out = np.empty(len(xy), dtype=int)
     prev = None
     for t, p in enumerate(xy):
-        d = np.hypot(*(ref.xy - p).T)
-        g = int(np.argmin(d))
-        k = g
-        if prev is not None:
-            ds = np.abs((ref.s - ref.s[prev] + L / 2) % L - L / 2)
-            local = np.flatnonzero(ds <= PROJ_WINDOW)
-            loc = int(local[np.argmin(d[local])])
-            k = g if d[g] < d[loc] - PROJ_JUMP_MARGIN else loc
-        s_out[t], idx_out[t], prev = ref.s[k], k, k
-    return s_out, idx_out
+        prev = idx_out[t] = project_point(ref, p, prev)
+    return ref.s[idx_out], idx_out
+
+
+def bearing_to_line(ref, s, xy, kart_heading, d):
+    """Angle (rad, + = right) the kart must turn to point at the line point d tiles ahead of its
+    projection. Unlike steer_needed_* (align with the line's direction), this brings a kart that
+    is far off the line back to it."""
+    s = np.atleast_1d(s)
+    xy = np.atleast_2d(xy)
+    target = np.stack([np.interp((s + d) % ref.length, ref.s, ref.xy[:, i]) for i in range(2)], axis=1)
+    v = target - xy
+    bearing = np.arctan2(v[:, 0], -v[:, 1])
+    return wrap_angle(bearing - kart_heading)
 
 
 def next_turn(ref, s):
@@ -113,8 +137,9 @@ def compute_labels(episode, ref):
     for d in HORIZONS:
         future = ref.heading_at(np.nan_to_num(s) + d)
         out[f"turn_ahead_{d}"] = future - line_heading                     # track geometry ahead
-        out[f"turn_class_{d}"] = turn_class(out[f"turn_ahead_{d}"])
+        out[f"turn_class_{d}"] = turn_class(out[f"turn_ahead_{d}"], d)
         out[f"steer_needed_{d}"] = wrap_angle(future - kart_heading)       # rotate kart to line d ahead
+        out[f"steer_to_line_{d}"] = bearing_to_line(ref, np.nan_to_num(s), xy, kart_heading, d)
 
     # speed along the ground (tiles/s), smoothed
     step = np.r_[0, np.hypot(*np.diff(xy, axis=0).T)]
@@ -168,6 +193,8 @@ def label_episode(path, out_dir=LABEL_DIR):
         "reference_source": ref.source,
         "horizons_tiles": HORIZONS,
         "turn_classes": TURN_CLASSES,
+        "turn_thresholds_deg": {d: [round(float(np.rad2deg(t)), 2) for t in turn_thresholds(d)]
+                                for d in HORIZONS},
         "warn_window_s": WARN_WINDOW,
         "frames": int(len(labels["s"])),
         "racing_frames": int(labels["racing"].sum()),

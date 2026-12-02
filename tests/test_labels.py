@@ -22,6 +22,14 @@ def test_turn_class():
     assert names == ["straight", "straight", "left", "right", "sharp_left", "sharp_right"]
 
 
+def test_turn_class_thresholds_scale_with_horizon():
+    # 8 tiles: turn >= 7.5 deg, sharp >= 30 deg; 32 tiles: turn >= 30 deg, sharp >= 120 deg
+    deg = np.deg2rad([-5, -10, 35])
+    assert [TURN_CLASSES[c] for c in turn_class(deg, 8)] == ["straight", "left", "sharp_right"]
+    deg = np.deg2rad([-20, 60, -130])
+    assert [TURN_CLASSES[c] for c in turn_class(deg, 32)] == ["straight", "right", "sharp_left"]
+
+
 @pytest.fixture(scope="module")
 def autopilot_labels(tmp_path_factory):
     env = make_env(state=STATE)
@@ -78,3 +86,12 @@ def test_next_turn_wraps_around_start():
     assert dist[:3].tolist() == pytest.approx([43.0, 38.0, 20.0]) and direction[:3].tolist() == [1, 1, 1]
     # inside the right-hander, the next turn ahead is the left-hander starting at 95
     assert dist[3] == pytest.approx(45.0) and direction[3] == -1
+
+
+def test_frozen_split_is_disjoint_and_referenced():
+    from smk import splits
+    all_tracks = splits.tracks("train") + splits.tracks("val") + splits.tracks("test")
+    assert len(all_tracks) == len(set(all_tracks))
+    assert splits.split_of("MarioCircuit2.TimeTrial") == "test"
+    for track in all_tracks:  # every split track needs a reference line for labels
+        assert (REFERENCE_DIR / f"{track}.npz").exists(), track

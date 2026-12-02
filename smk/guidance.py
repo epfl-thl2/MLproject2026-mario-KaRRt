@@ -1,0 +1,230 @@
+"""Guidance layer: per-frame perception -> spoken messages.
+
+This module is the interface between the vision model (Rita), the live loop / TTS (Rihab) and
+the evaluation (Kenza). See docs/07_guidance.md.
+
+    model or oracle  --Perception-->  GuidancePolicy  --Message(token)-->  TTS / audio-only driver
+
+* ``Perception`` is what the policy needs each step (~15 Hz). The vision model fills it from its
+  heads; ``smk.oracle.OracleLabeler`` fills it from RAM (perfect perception, upper bound).
+* ``Message`` carries a **token** from a fixed vocabulary (``TOKENS``) with a priority. TTS only
+  sees tokens (``Message.text`` is the default English phrasing); the audio-only driver acts on
+  tokens. So the same policy drives the live demo and the closed-loop evaluation.
+
+The policy is deliberately rule-based and explicit: its job is *when* to say *what*
+(priorities, persistence, cooldowns, no contradictions), not perception.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+STRAIGHT, LEFT, RIGHT, SHARP_LEFT, SHARP_RIGHT = range(5)   # = smk.labels.TURN_CLASSES order
+
+
+@dataclass
+class Perception:
+    """What the guidance policy needs at time ``t`` (seconds).
+
+    turn_class_*     class indices (STRAIGHT, LEFT, RIGHT, SHARP_LEFT, SHARP_RIGHT) at 8 / 16 / 32 tiles
+    warning_p        probability that a turn starts in 1-3 s (model: sigmoid of the turn_warning head)
+    wrong_way_p      probability of driving the wrong way
+    road_margin      tiles to the nearest non-road tile (> 0 on road, < 0 off road)
+    steer_side       which way to steer to get back to the line: -1 left, +1 right, 0 unknown
+                     (sign of the bearing to the line 8 tiles ahead, label ``steer_to_line_8``)
+    next_turn_dir    direction of the next turn (-1 / +1, 0 unknown; label ``next_turn_dir``)
+    next_turn_angle  its total angle in radians (0 unknown; label ``next_turn_angle``)
+    steer_angle      bearing to the line 8 tiles ahead, radians (+ = right; label ``steer_to_line_8``;
+                     None if the model has no such head -> no heading corrections)
+    moving           kart is moving (no turn instructions while standing, e.g. the countdown);
+                     oracle: speed > 2 tiles/s; live loop: e.g. from frame differences
+    """
+    t: float
+    turn_class_8: int
+    turn_class_16: int
+    turn_class_32: int
+    warning_p: float
+    wrong_way_p: float
+    road_margin: float
+    steer_side: int = 0
+    next_turn_dir: int = 0
+    next_turn_angle: float = 0.0
+    moving: bool = True
+    steer_angle: float | None = None
+
+
+@dataclass(frozen=True)
+class Token:
+    name: str
+    priority: int      # 0 = most urgent
+    text: str
+    direction: int = 0  # -1 left, +1 right, 0 none
+    sharp: bool = False
+
+
+def _tokens():
+    t = [
+        Token("WRONG_WAY", 0, "Wrong way! Turn around."),
+        Token("BACK_LEFT", 1, "Back left!", -1),
+        Token("BACK_RIGHT", 1, "Back right!", +1),
+        Token("NUDGE_LEFT", 1, "Bit left.", -1),
+        Token("NUDGE_RIGHT", 1, "Bit right.", +1),
+        Token("LEFT_NOW", 2, "Left!", -1),
+        Token("RIGHT_NOW", 2, "Right!", +1),
+        Token("SHARP_LEFT_NOW", 2, "Hard left!", -1, True),
+        Token("SHARP_RIGHT_NOW", 2, "Hard right!", +1, True),
+        Token("LEFT_SOON", 3, "Left turn ahead.", -1),
+        Token("RIGHT_SOON", 3, "Right turn ahead.", +1),
+        Token("SHARP_LEFT_SOON", 3, "Sharp left ahead, slow down.", -1, True),
+        Token("SHARP_RIGHT_SOON", 3, "Sharp right ahead, slow down.", +1, True),
+        Token("STRAIGHT", 3, "Straight."),
+        Token("NICE", 4, "Nice turn!"),
+    ]
+    return {x.name: x for x in t}
+
+
+TOKENS = _tokens()
+
+# --- timing parameters (seconds) -------------------------------------------------------------
+WORD_TIME, SPEECH_OVERHEAD = 0.32, 0.15   # speech duration estimate: words * WORD_TIME + overhead
+MIN_GAP = 0.25            # silence between two messages
+PERSIST = 2               # a condition must hold for this many consecutive steps (anti-flicker)
+WRONG_WAY_PERSIST = 0.6   # seconds of wrong_way_p > 0.5 before warning
+CORRECT_ANGLE = 0.44      # rad (25 deg): heading this far off the line -> corrective nudge
+EDGE_MARGIN = 1.0         # tiles: closer than this to the edge -> nudge
+CONTRADICTION_WINDOW = 0.5  # no opposite-direction turn message within this time
+COOLDOWN = {"WRONG_WAY": 3.0, "BACK": 1.5, "NUDGE": 0.9, "NOW": 1.2, "SOON": 3.0,
+            "STRAIGHT": 2.0, "NICE": 8.0}
+SOON_MEMORY = 6.0         # a SOON is not repeated for the same direction within this time
+SHARP_NEXT_TURN = 1.57    # rad: an upcoming turn of >= 90 deg is announced as sharp
+NICE_EVERY = 3            # praise every n-th clean turn
+
+
+def speech_duration(token: Token) -> float:
+    return len(token.text.split()) * WORD_TIME + SPEECH_OVERHEAD
+
+
+def _family(name):
+    for fam in ("WRONG_WAY", "BACK", "NUDGE", "NOW", "SOON", "STRAIGHT", "NICE"):
+        if fam in name:
+            return fam
+    return name
+
+
+@dataclass
+class Message:
+    token: Token
+    t: float              # when speech starts
+    duration: float
+
+    @property
+    def end(self):
+        return self.t + self.duration
+
+
+@dataclass
+class GuidancePolicy:
+    """Stateful rule-based policy. Call ``step(perception)`` at a fixed rate; it returns the
+    message to start speaking now (or None). Higher-priority messages interrupt lower ones."""
+    enable_fun: bool = True
+    speaking: Message | None = None
+    _last_said: dict = field(default_factory=dict)       # token family/name -> time
+    _streak: dict = field(default_factory=dict)          # candidate token -> consecutive steps
+    _wrong_since: float | None = None
+    _last_dir: tuple = (0, -1e9)                        # (direction, time) of last directional turn msg
+    _now_dir: int = 0                                   # direction of the announced current turn
+    _turn_clean: bool = True
+    _clean_turns: int = 0
+    _soon_said_for: tuple = (0, -1e9)                   # (direction, time) of the pending SOON
+    _pending_nice: bool = False
+    log: list = field(default_factory=list)
+
+    # ---- candidate messages from the current perception, most urgent first ------------------
+    # Timing: "NOW" must reach the player ~1.3 s before the turn (speech + reaction), i.e. ~25
+    # tiles ahead at full speed, so it is triggered from the 32-tile horizon. "SOON" comes from
+    # the 1-3 s warning. Each turn is announced once; "STRAIGHT" closes it.
+    def _candidates(self, p: Perception):
+        out = []
+        if p.wrong_way_p > 0.5:
+            self._wrong_since = p.t if self._wrong_since is None else self._wrong_since
+            if p.t - self._wrong_since >= WRONG_WAY_PERSIST:
+                out.append("WRONG_WAY")
+        else:
+            self._wrong_since = None
+        if p.road_margin < 0 and p.steer_side:
+            out.append("BACK_RIGHT" if p.steer_side > 0 else "BACK_LEFT")
+        elif p.steer_side and (0 <= p.road_margin < EDGE_MARGIN or
+                               (p.moving and p.steer_angle is not None and abs(p.steer_angle) > CORRECT_ANGLE)):
+            out.append("NUDGE_RIGHT" if p.steer_side > 0 else "NUDGE_LEFT")
+        c32, c16 = p.turn_class_32, p.turn_class_16
+        if not p.moving:
+            pass
+        elif c32 != STRAIGHT:
+            direction = +1 if c32 in (RIGHT, SHARP_RIGHT) else -1
+            if direction != self._now_dir:
+                sharp = c32 in (SHARP_LEFT, SHARP_RIGHT) or c16 in (SHARP_LEFT, SHARP_RIGHT) or \
+                    (p.next_turn_dir == direction and abs(p.next_turn_angle) >= SHARP_NEXT_TURN
+                     and p.warning_p > 0.5)
+                out.append(("SHARP_" if sharp else "") + ("RIGHT" if direction > 0 else "LEFT") + "_NOW")
+        elif self._now_dir and c16 == STRAIGHT:
+            out.append("STRAIGHT")
+        elif p.warning_p > 0.5:
+            direction = p.next_turn_dir or (0 if c16 == STRAIGHT else (+1 if c16 in (RIGHT, SHARP_RIGHT) else -1))
+            if direction:
+                sharp = abs(p.next_turn_angle) >= SHARP_NEXT_TURN
+                out.append(("SHARP_" if sharp else "") + ("RIGHT" if direction > 0 else "LEFT") + "_SOON")
+        return sorted(out, key=lambda n: TOKENS[n].priority)
+
+    def _allowed(self, name, t):
+        tok = TOKENS[name]
+        fam = _family(name)
+        if t - self._last_said.get(name, -1e9) < COOLDOWN[fam]:
+            return False
+        soon_dir, soon_t = self._soon_said_for
+        if fam == "SOON" and soon_dir == tok.direction and t - soon_t < SOON_MEMORY:
+            return False                                 # already announced this turn
+        last_dir, last_t = self._last_dir
+        if tok.priority >= 2 and tok.direction and last_dir and tok.direction != last_dir \
+                and t - last_t < CONTRADICTION_WINDOW:
+            return False
+        return True
+
+    def step(self, p: Perception) -> Message | None:
+        cands = self._candidates(p)
+        if self._now_dir:
+            self._turn_clean &= p.road_margin >= 0
+        self._streak = {n: self._streak.get(n, 0) + 1 for n in cands}   # persistence counters
+        busy = self.speaking is not None and p.t < self.speaking.end + MIN_GAP
+        for name in cands:
+            if self._streak[name] < PERSIST or not self._allowed(name, p.t):
+                continue
+            tok = TOKENS[name]
+            if busy and tok.priority >= self.speaking.token.priority:
+                continue                                  # wait; only more urgent interrupts
+            return self._say(tok, p.t)
+        if not busy and self.enable_fun and self._pending_nice:
+            self._pending_nice = False
+            if p.t - self._last_said.get("NICE", -1e9) >= COOLDOWN["NICE"]:
+                return self._say(TOKENS["NICE"], p.t)
+        return None
+
+    def _say(self, tok, t):
+        msg = Message(tok, t, speech_duration(tok))
+        self.speaking = msg
+        self._last_said[tok.name] = t
+        fam = _family(tok.name)
+        if tok.direction and tok.priority >= 2:
+            self._last_dir = (tok.direction, t)
+        if fam == "SOON":
+            self._soon_said_for = (tok.direction, t)
+        if fam == "NOW":
+            self._soon_said_for = (0, -1e9)
+            if not self._now_dir:
+                self._turn_clean = True
+            self._now_dir = tok.direction
+        if fam == "STRAIGHT":
+            self._now_dir = 0
+            if self._turn_clean:
+                self._clean_turns += 1
+                self._pending_nice = self._clean_turns % NICE_EVERY == 0
+        self.log.append(msg)
+        return msg

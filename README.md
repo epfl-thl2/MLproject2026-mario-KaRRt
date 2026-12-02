@@ -11,6 +11,8 @@ A real-time audio copilot that helps blind players play Super Mario Kart (SNES):
 - [Label generator](docs/03_labels.md) — reference lines, per-frame anticipation labels, checks.
 - [Dataset loader](docs/04_dataset.md) — frames ↔ labels alignment, masks, mirror augmentation, splits.
 - [Training and baselines](docs/05_training.md) — models M0–M2, heads, losses and balancing, seeds, metrics, outputs.
+- [Plan Nov 26 – Dec 3](docs/06_plan_nov26_dec03.md) — this week's goals, decisions and tasks per person.
+- [Guidance layer](docs/07_guidance.md) — model ↔ guidance ↔ TTS interface, oracle, audio-only driver, closed-loop results.
 
 ## Setup
 
@@ -51,7 +53,7 @@ Episodes go to `data/raw/<player>/<state>/<timestamp>.npz` + `.json` (git-ignore
 .venv/bin/python scripts/rerender.py data/raw --stride 4    # 15 Hz top-half frames, checksums verified
 ```
 
-**New tracks:** `python scripts/record.py --state none --no-record` boots the game; pick Time Trial and a course with the keyboard, press **F5** on the start line before the timer starts, and name the state `<Course>.TimeTrial` (e.g. `DonutPlains1.TimeTrial`). Share `.state` files with the team directly (they are git-ignored).
+**Start states for all tracks:** `python scripts/make_start_states.py` creates `<Course>.TimeTrial` for the 15 courses of the Mushroom, Flower and Star cups (~1 min; `.state` files are git-ignored, so each teammate runs it once). For anything else (other characters, Grand Prix), use `python scripts/record.py --state none --no-record`, navigate with the keyboard and press **F5** on the start line before the timer starts.
 
 **Important:** keep the stable-retro commit pinned in `requirements.txt` — a different emulator build may replay recordings differently (`rerender.py` will report the divergence).
 
@@ -60,10 +62,13 @@ Episodes go to `data/raw/<player>/<state>/<timestamp>.npz` + `.json` (git-ignore
 - `integration/SuperMarioKart-Snes-v0/` — our stable-retro game integration (RAM variables, ROM hash).
 - `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`), track surfaces (`track.py`), RAM autopilot (`autopilot.py`), reference lines (`reference.py`), labels (`labels.py`), training data (`dataset.py`), models (`models.py`), training and metrics (`training.py`), run comparison (`results.py`).
 - `scripts/record.py`, `scripts/rerender.py` — keyboard recorder and frame regeneration.
-- `scripts/make_reference.py`, `scripts/make_labels.py` — reference line per track, labels per episode.
+- `scripts/make_start_states.py` — Time Trial start states for all 15 unlocked courses (`<Course>.TimeTrial`).
+- `scripts/make_reference.py`, `scripts/make_labels.py` — reference line per track (`--all` for every track), labels per episode.
 - `scripts/check_dataset.py` — dataset sizes, class balance and labelled sample images.
 - `scripts/train.py` — train and evaluate a model (M0 constant baseline, M1/M2 small CNN).
 - `scripts/compare_runs.py` — compare finished runs, mean ± std over seeds (Markdown table).
+- `smk/guidance.py`, `smk/oracle.py`, `smk/blind_driver.py`, `scripts/closed_loop.py` — guidance policy, live RAM perception, audio-only driver, closed-loop evaluation.
+- `configs/splits.json` (`smk/splits.py`) — the frozen train / val / test tracks.
 - `references/` — committed reference lines (one per track).
 - `tests/` — `python -m pytest tests`.
 - `scripts/emulator_check/` — go/no-go scripts: render check, menu navigation, RAM check, lap record/replay, label sanity.

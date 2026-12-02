@@ -25,4 +25,6 @@ wandb/
 *.pth
 *.ckpt
 *.npz
+# ...except the per-track reference lines, which are small and shared by the team
+!references/*.npz
 *.mp4

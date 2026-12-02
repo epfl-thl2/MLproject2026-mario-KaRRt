@@ -16,6 +16,8 @@ from smk.track import POS_PER_TILE, SURFACE_ROAD, surface_category, wrap_angle
 REFERENCE_DIR = REPO / "references"
 SPACING = 0.5        # tiles between resampled points
 SMOOTH_SIGMA = 3.0   # tiles, Gaussian smoothing of the loop
+MAX_TURN = np.deg2rad(270)  # a single "turn" larger than this is a spin (real corners: <= ~225 deg)
+MAX_STEP = 2.0      # tiles per frame; larger = respawn / teleport (top speed is ~0.5 tiles/frame)
 
 # Turn-event detection on the reference line
 TURN_WINDOW = 8.0          # tiles; heading change measured over this window
@@ -102,7 +104,11 @@ def build_reference(ram, course, source, lap_value=128, min_on_road=0.95):
     if on_road < min_on_road:
         raise ValueError(f"lap is only {on_road:.1%} on road (< {min_on_road:.0%}); not a clean reference")
     pts = lap[:, [RAM_VARS.index("kart_x"), RAM_VARS.index("kart_y")]] / POS_PER_TILE
-    keep = np.r_[True, np.hypot(*np.diff(pts, axis=0).T) > 1e-6]  # drop standing-still points
+    steps = np.hypot(*np.diff(pts, axis=0).T)
+    if steps.max() > MAX_STEP:
+        raise ValueError(f"lap has a position jump of {steps.max():.1f} tiles (Lakitu respawn?); "
+                         "not a clean reference")
+    keep = np.r_[True, steps > 1e-6]  # drop standing-still points
     xy = _resample_smooth(pts[keep])
     seg = np.hypot(*np.diff(np.vstack([xy, xy[:1]]), axis=0).T)
     s = np.r_[0, np.cumsum(seg)[:-1]]
@@ -112,6 +118,9 @@ def build_reference(ram, course, source, lap_value=128, min_on_road=0.95):
     ref = Reference(course, course_id, xy, s, heading, length, np.zeros((0, 4)),
                     f"{source} (lap {lap_value - 127}, {on_road:.1%} on road)")
     ref.turns = detect_turns(ref)
+    if len(ref.turns) and np.abs(ref.turns[:, 3]).max() > MAX_TURN:
+        raise ValueError(f"lap contains a {np.rad2deg(np.abs(ref.turns[:, 3]).max()):.0f} deg turn "
+                         "(the kart spun); not a clean reference")
     return ref
 
 
