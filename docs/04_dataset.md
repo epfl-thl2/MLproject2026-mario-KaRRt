@@ -49,6 +49,8 @@ Frames are average-pooled by `factor` (default 2: 112×256 → 56×128). The who
 - `x`: float tensor `(n_stack · 3, H, W)` in [0, 1], consecutive 15 Hz frames of the same run, oldest first (the first frame is repeated at the start of a run).
 - `y`: dict of 0-d tensors: `turn_class_{8,16,32}` (5 classes), `turn_ahead_*`, `steer_needed_*` (rad), `turn_warning`, `wrong_way`, `road_margin`, `act_steer` (0 left / 1 none / 2 right), `act_accel`, `act_brake`.
 
+**Extra per-frame values** (`Run.info`, not training targets and not mirrored): progress `s`, `lateral_offset`, `heading_error`, `speed`, `time_to_turn`, the next turn (`next_turn_dist` in tiles, `next_turn_dir` −1 left / +1 right, `next_turn_angle` in rad), `in_turn`, `surface_cat`, the Tab `flags` and the `geo` / `bc` masks. They are useful for analysis and for the guidance / audio side (see [03_labels.md](03_labels.md)).
+
 ## 4. Mirror augmentation
 
 Flipping the image left-right and swapping left ↔ right in the labels (`turn_class`, `act_steer`; sign of `turn_ahead`, `steer_needed`) produces a valid sample of a mirrored track. With `mirror_p = 0.5` it balances left and right turns: Mario Circuit 1 alone has ~46 % left / sharp-left vs ~8 % right / sharp-right frames at 16 tiles ahead. `class_weights(..., mirror=True)` gives the matching inverse-frequency weights. The flip is drawn with the torch RNG so `DataLoader` workers draw independent flips.
