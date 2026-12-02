@@ -176,7 +176,7 @@ Everyone plays to collect data.
 
 | Who | Area | Responsibilities |
 |---|---|---|
-| Teammate 3 | Infrastructure | Emulator integration, RAM map, recorder, live loop, TTS, latency measurements |
+| Rihab | Infrastructure | Emulator integration, RAM map, recorder, live loop, TTS, latency measurements |
 | Rita | Vision models | Baselines, pretrained encoders, temporal models, augmentation, camera domain shift |
 | Kenza | Labels & evaluation | Racing-line / anticipation labels, split protocol, guidance policy, audio-only driver, metrics; optional LLM commentary or DAgger/RL refinement |
 

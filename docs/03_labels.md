@@ -20,6 +20,25 @@ Labels are computed **from RAM only** (privileged information). The model will o
 - **It is a driving line, not the geometric centre of the road** — it takes the inside of corners. An attempt to centre it on the road failed at hairpins (the point order folds back on itself), so it was dropped.
 - **Turn events:** regions where the line's heading changes by > 10° over an 8-tile window, same-direction regions < 4 tiles apart merged, turns < 20° in total dropped. Mario Circuit 1 → 7 turns (5 left, 2 right; from a gentle 23° bend to a 145° hairpin).
 - Reference files are small and deterministic, so they are committed in `references/`.
+- **More quality gates** (added with the other tracks): a lap with a position jump > 2 tiles in one frame (Lakitu respawn) or a single "turn" > 270° (the kart spun) is rejected. Total turning is *not* used as a check: tracks that cross themselves (Mario Circuit 2, Ghost Valley 2, Bowser Castle 2) have a total of 0°, not ±360°.
+
+### Tracks
+
+Start states for all 15 courses available in a new game (Mushroom, Flower and Star cups; the Special Cup is locked) are created by `scripts/make_start_states.py` (Time Trial, Mario, timer at 00"00; each verified by RAM course id and a screenshot). `scripts/make_reference.py --all` then drives each with the autopilot, searching a small grid of autopilot settings when the defaults fail.
+
+| Track | RAM id | Length (tiles) | Turns | Reference lap |
+|---|---|---|---|---|
+| Mario Circuit 1 | 7 | 346 | 7 (5 L / 2 R) | autopilot, 99.8 % on road |
+| Donut Plains 1 | 19 | 475 | 12 (4 L / 8 R) | autopilot, 99.0 % |
+| Ghost Valley 1 | 16 | 388 | 8 (6 L / 2 R) | autopilot, 99.9 % |
+| Mario Circuit 2 | 15 | 453 | 12 (8 L / 4 R) | autopilot, 97.9 % |
+| Choco Island 1 | 18 | 353 | 7 (6 L / 1 R) | autopilot, 100 % |
+| Ghost Valley 2 | 1 | 421 | 10 (5 L / 5 R) | autopilot, 96.2 % |
+| Bowser Castle 2 | 3 | 659 | 18 (8 L / 10 R) | autopilot, 98.9 % |
+| Vanilla Lake 1 | 12 | 318 | 12 (4 L / 8 R) | autopilot, 99.4 % |
+| Bowser Castle 1, Bowser Castle 3, Choco Island 2, Donut Plains 2, Koopa Beach 1, Mario Circuit 3, Mario Circuit 4 | 17, 9, 10, 2, 13, 0, 14 | – | – | **no clean autopilot lap** (stuck, < 95 % on road, or spins): needs a clean human lap, `make_reference.py --episode <run> --lap N` |
+
+Mario Circuit 2's road map shows a gap where the line crosses it; the kart is on road / jump / boost surfaces there (checked), so it is a crossing, not a shortcut.
 
 ## 2. Per-frame labels
 
@@ -32,8 +51,9 @@ Units: tiles (1 tile = 8 px; the kart is ~1 tile wide), radians, seconds. Sign: 
 | `heading_error` | Kart heading − line heading, wrapped to ±π | misalignment, spins |
 | `wrong_way` | \|heading_error\| > 120° or RAM turned-around bit | "wrong way!" |
 | `turn_ahead_{8,16,32}` | Line heading at `s + d` − line heading at `s` | **main target**: what the track does ahead |
-| `turn_class_{8,16,32}` | `turn_ahead` → straight (< 15°) / left / right (15–60°) / sharp left / sharp right (≥ 60°) | classification head |
-| `steer_needed_{8,16,32}` | Line heading at `s + d` − **kart** heading | what the player must do now, also when off the line |
+| `turn_class_{8,16,32}` | `turn_ahead` → straight / left / right / sharp left / sharp right. Thresholds scale with the horizon (team decision Nov 26): turn / sharp = 7.5° / 30° at 8 tiles, 15° / 60° at 16, 30° / 120° at 32 | classification head |
+| `steer_needed_{8,16,32}` | Line heading at `s + d` − **kart** heading | align with the line's direction |
+| `steer_to_line_{8,16,32}` | Bearing from the kart to the line point `d` tiles ahead − kart heading | get back **to** the line (used by the guidance policy; added Dec 2) |
 | `next_turn_dist`, `next_turn_dir`, `next_turn_angle` | Distance along the line to the start of the next turn **whose start is ahead** (while inside a turn: the following one), its direction and total angle | anticipation |
 | `in_turn` | Currently inside a turn event | |
 | `speed` | Ground speed from RAM positions (tiles/s, 15-frame average) | |
@@ -64,4 +84,4 @@ Units: tiles (1 tile = 8 px; the kart is ~1 tile wide), radians, seconds. Sign: 
 - `turn_warning` is true for ~28 % of racing frames on this short, twisty track. Deciding *what to say* and *when* (cool-downs, priorities) belongs to the guidance layer, not the labels.
 - Distance horizons (8/16/32 tiles) and thresholds (15°/60°, 1–3 s window) are first guesses in `smk/labels.py`; revisit once we measure human reaction and TTS latency.
 - **Perception→action lag analysis** (§4.5 of the assessment) needs more human data; the BC targets are stored unshifted so the lag can be chosen at training time.
-- Only Mario Circuit 1 has a reference so far; each new track needs a start state + `make_reference.py`. Some tracks have pits/jumps (Lakitu respawns): projection handles jumps via the far-match rule, but this is untested.
+- 8 of 15 tracks have a reference (table above); the other 7 need one clean human lap each. Some tracks have pits/jumps (Lakitu respawns): projection handles jumps via the far-match rule, but this is untested on recorded data.

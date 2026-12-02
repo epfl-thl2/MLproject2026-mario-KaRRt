@@ -1,0 +1,125 @@
+"""Closed-loop evaluation of guidance with the audio-only driver.
+
+    python scripts/closed_loop.py                                   # train + val tracks, all conditions
+    python scripts/closed_loop.py --tracks MarioCircuit1 --conditions oracle --seeds 0
+    python scripts/closed_loop.py --final                           # also the frozen test tracks
+
+Conditions:
+    none       driver holds the accelerator, never steers (floor)
+    oracle     guidance policy fed by RAM labels (perfect perception) -> audio-only driver
+    autopilot  sighted RAM autopilot (ceiling, not a guidance condition)
+    (model     guidance from the vision model's predictions: to be added once a model is exported)
+
+Writes runs/closed_loop/results.jsonl (one line per run) and prints a summary table.
+"""
+import argparse
+import json
+import time
+from collections import Counter
+
+import numpy as np
+
+from smk import splits
+from smk.autopilot import Autopilot
+from smk.blind_driver import BlindDriver, NoGuidanceDriver
+from smk.env import GAME_MODE_RACE, REPO, action, make_env, physics_map
+from smk.guidance import GuidancePolicy
+from smk.oracle import OracleLabeler
+from smk.reference import Reference
+from smk.track import SURFACE_ROAD, surface_category
+
+OUT = REPO / "runs" / "closed_loop"
+POLICY_EVERY = 4   # frames: guidance runs at 15 Hz, like the vision model will
+
+
+def run_episode(track, condition, seed, seconds):
+    env = make_env(state=f"{track}.TimeTrial")
+    env.reset()
+    obs, _, _, _, info = env.step(action(env))
+    phys = physics_map(env)
+    ref = Reference.load(track)
+    oracle = OracleLabeler(ref, phys)
+    policy = GuidancePolicy() if condition == "oracle" else None
+    if condition == "oracle":
+        driver = BlindDriver(seed)
+    elif condition == "none":
+        driver = NoGuidanceDriver()
+    else:
+        driver = Autopilot(phys)
+    n_frames = int(seconds * 60)
+    started, lap_frames, laps = None, [], 0
+    off_road = wrong = moving = 0
+    offsets = []
+    lap_start = None
+    for f in range(n_frames):
+        t = f / 60
+        lab = oracle.update(info)
+        if policy is not None and f % POLICY_EVERY == 0:
+            msg = policy.step(OracleLabeler.perception(lab, t))
+            if msg:
+                driver.hear(msg)
+        btns = driver.buttons(info) if condition == "autopilot" else driver.buttons(t, f)
+        _, _, _, _, info = env.step(action(env, *btns))
+        if info["game_mode"] != GAME_MODE_RACE:
+            continue
+        if started is None and lab["speed"] > 0.5:
+            started = f
+        if started is not None:
+            moving += 1
+            off_road += surface_category(info["surface"]) != SURFACE_ROAD
+            wrong += lab["wrong_way"]
+            offsets.append(abs(lab["lateral_offset"]))
+        lap = info["lap_raw"] - 128
+        if lap >= 0 and lap_start is None:
+            lap_start = f
+        if lap > laps and lap_start is not None:
+            laps = lap
+            lap_frames.append(f - lap_start)
+            lap_start = f
+    env.close()
+    minutes = max(moving, 1) / 3600
+    msgs = policy.log if policy else []
+    return {
+        "track": track, "condition": condition, "seed": seed, "seconds": seconds,
+        "laps_completed": laps,
+        "progress_laps": round(oracle.progress / ref.length, 3),
+        "first_lap_s": round(lap_frames[0] / 60, 2) if lap_frames else None,
+        "off_road_frac": round(off_road / max(moving, 1), 3),
+        "wrong_way_frac": round(wrong / max(moving, 1), 3),
+        "mean_abs_offset": round(float(np.mean(offsets)), 2) if offsets else None,
+        "messages_per_min": round(len(msgs) / minutes, 1),
+        "tokens": dict(Counter(m.token.name for m in msgs)),
+    }
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--tracks", nargs="*")
+    p.add_argument("--conditions", nargs="*", default=["none", "oracle", "autopilot"])
+    p.add_argument("--seeds", nargs="*", type=int, default=[0, 1, 2])
+    p.add_argument("--seconds", type=float, default=90)
+    p.add_argument("--final", action="store_true", help="allow the frozen test tracks")
+    args = p.parse_args()
+    tracks = args.tracks or splits.tracks("train") + splits.tracks("val")
+    for tr in tracks:
+        if splits.split_of(tr) == "test" and not args.final:
+            raise SystemExit(f"{tr} is a frozen test track; pass --final only for the final evaluation")
+    OUT.mkdir(parents=True, exist_ok=True)
+    rows = []
+    with open(OUT / "results.jsonl", "a") as fh:
+        for tr in tracks:
+            for cond in args.conditions:
+                for seed in (args.seeds if cond == "oracle" else [0]):
+                    t0 = time.time()
+                    r = run_episode(tr, cond, seed, args.seconds)
+                    r["split"] = splits.split_of(tr)
+                    fh.write(json.dumps(r) + "\n")
+                    rows.append(r)
+                    print(f"{tr:14s} {cond:9s} seed {seed}  laps {r['laps_completed']}  "
+                          f"progress {r['progress_laps']:5.2f}  off-road {r['off_road_frac']:.0%}  "
+                          f"wrong-way {r['wrong_way_frac']:.0%}  msgs/min {r['messages_per_min']:5.1f}  "
+                          f"({time.time() - t0:.0f}s)")
+
+
+if __name__ == "__main__":
+    main()
