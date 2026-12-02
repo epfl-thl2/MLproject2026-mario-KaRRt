@@ -49,6 +49,10 @@ def make_run(raw, labels, name, player="p", state="Track.TimeTrial", seed=0):
         "act_accel": np.ones(N60, np.int8),
         "act_brake": np.zeros(N60, np.int8),
         "speed": np.where(np.arange(N60) < START, 0.0, 5.0),
+        "next_turn_dist": np.linspace(30, 0, N60),
+        "next_turn_dir": np.where(np.arange(N60) % 2 == 0, -1, 1).astype(np.int8),
+        "next_turn_angle": np.full(N60, 0.8),
+        "in_turn": (np.arange(N60) % 5) == 0,
         **{k: rng.random(N60) for k in ("s", "heading_error", "time_to_turn")},
     }
     for d in HORIZONS:
@@ -89,6 +93,13 @@ def test_frames_aligned_with_labels(data):
     assert np.array_equal(run.frames[:, -1, 0, 0], run.frame_idx % 256)
     np.testing.assert_array_equal(run.targets["turn_class_16"][run.info["geo"]],
                                   (run.frame_idx % len(TURN_CLASSES))[run.info["geo"]])
+
+
+def test_info_exposes_next_turn_and_in_turn(data):
+    run = runs_of(data)[0]
+    assert {"next_turn_dist", "next_turn_dir", "next_turn_angle", "in_turn", "time_to_turn"} <= set(run.info)
+    assert np.array_equal(run.info["next_turn_dir"], np.where(run.frame_idx % 2 == 0, -1, 1))
+    assert np.array_equal(run.info["in_turn"], (run.frame_idx % 5) == 0)
 
 
 def test_masks(data):
