@@ -98,7 +98,7 @@ def next_turn(ref, s):
     direction = np.zeros(len(s), dtype=np.int8)
     angle = np.zeros(len(s))
     inside = np.zeros(len(s), dtype=bool)
-    for (a, b, sgn, ang), a_m, b_m in zip(ref.turns, starts, ends):
+    for (a, b, sgn, ang), a_m, _b_m in zip(ref.turns, starts, ends):
         span = (b - a)
         into = (s - a_m) % L
         in_turn = into <= span
