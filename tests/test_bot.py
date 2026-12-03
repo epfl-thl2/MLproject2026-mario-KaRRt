@@ -15,8 +15,10 @@ def test_line_follower_steers_towards_the_line():
     assert follower.buttons(labels(30), 0) == ["B", "RIGHT"]
     assert follower.buttons(labels(-30), 0) == ["B", "LEFT"]
     assert follower.buttons(labels(2), 0) == ["B"]                            # within the dead band
-    hard = [follower.buttons(labels(170), f) for f in range(3)]               # wrong way: turn around
-    assert all("RIGHT" in b for b in hard) and sum("B" in b for b in hard) == 1   # slow while turning
+    hard = [follower.buttons(labels(170), f) for f in range(32)]              # wrong way: turn around
+    assert all(b[:2] == ["B", "RIGHT"] for b in hard)                        # keep moving: turn needs speed
+    assert sum("R" in b for b in hard) == 16                                 # hop-turns, 8 on / 8 off
+    assert "R" not in follower.buttons(labels(30), 0)                        # no hops in gentle corrections
 
 
 def test_recovery_when_off_road_or_wrong_way():
@@ -92,11 +94,11 @@ def test_mistakes_wait_while_recovering():
 
 
 def test_unsticker_escapes_only_when_stopped():
-    u = Unsticker(stuck_s=1.0, phase_s=0.5)
+    u = Unsticker(stuck_s=1.0)
     assert all(u.step(f, 500, 0.3) is None for f in range(200))              # moving: nothing to do
     stopped = [u.step(f, 0, 0.3) for f in range(200, 400)]                   # line to the right
     assert all(b is None for b in stopped[:60]) and u.escapes == 1           # waits 1 s first
-    backing, hopping = stopped[60:90], stopped[90:120]
-    assert all(b == ["Y", "LEFT"] for b in backing)                          # reverse, wheels away
-    assert all(b[:2] == ["B", "RIGHT"] for b in hopping) and any("R" in b for b in hopping)
+    escape = stopped[60:]
+    assert all(b[:2] == ["B", "RIGHT"] for b in escape)                      # hop-turn towards the line
+    assert 0.4 < np.mean(["R" in b for b in escape]) < 0.6
     assert u.step(400, 500, 0.3) is None and u.slow_since is None            # moving again: reset

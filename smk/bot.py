@@ -5,8 +5,9 @@ off the road every ray is empty, and after a U-turn it happily follows the road 
 whenever the kart is off the road or going the wrong way, ``LineFollower`` takes over and steers
 back towards the reference line (pure pursuit on the oracle's ``steer_to_line_8``).
 
-``Unsticker`` gets the kart free when it stops, typically nose against a wall: a Super Mario Kart
-kart cannot turn at standstill, so pressing accelerate and steer just pushes into the wall.
+``Unsticker`` gets the kart free when it stops, typically nose against a wall. Run traces showed how
+Super Mario Kart behaves there: a kart cannot turn at standstill and cannot reverse (the brake does
+nothing at speed 0), but hop-turns (R + steer while accelerating) rotate it and get it moving.
 
 ``MistakeMaker`` makes the runs "messy" on purpose: every few seconds it overrides the driver with a
 random mistake (drift to an edge, coast, turn around and drive the wrong way). Frames where a
@@ -47,33 +48,36 @@ def bot_tracks(tracks=None) -> list[str]:
 class LineFollower:
     """Steers towards the reference line ``lookahead`` tiles ahead (the oracle's ``steer_to_line``).
 
-    Turns around by itself when driving the wrong way (the bearing to the line is then ~180°)."""
+    Always accelerates (a kart only turns while moving) and adds hop-turns above ``hop_deg`` to turn
+    tighter; turns around by itself when driving the wrong way (the bearing is then ~180°)."""
 
     deadband_deg: float = 8.0
-    slow_deg: float = 60.0              # release the accelerator above this bearing (tight correction)
+    hop_deg: float = 60.0
     lookahead: int = 8
 
     def buttons(self, labels: dict, frame: int) -> list[str]:
         bearing = np.rad2deg(labels[f"steer_to_line_{self.lookahead}"])
-        accelerate = abs(bearing) < self.slow_deg or frame % 3 == 0      # crawl while turning hard
-        btns = ["B"] if accelerate else []
+        btns = ["B"]
         if bearing > self.deadband_deg:
             btns.append("RIGHT")
         elif bearing < -self.deadband_deg:
             btns.append("LEFT")
+        if abs(bearing) > self.hop_deg and hop_now(frame):
+            btns.append("R")
         return btns
 
 
+def hop_now(frame: int) -> bool:
+    """R pressed 8 frames, released 8 frames: each press is a new hop."""
+    return (frame // 8) % 2 == 0
+
+
 class Unsticker:
-    """Escape manoeuvre after ``stuck_s`` seconds below ``min_speed`` (raw RAM speed units).
+    """Escape manoeuvre after ``stuck_s`` seconds below ``min_speed`` (raw RAM speed units):
+    accelerate and hop-turn towards the line until the kart moves again. ``None`` when not needed."""
 
-    Alternates ``phase_s`` of braking / reversing (Y) with the wheels turned away from the line,
-    then ``phase_s`` of accelerating with hops (R, pressed every other 8 frames, so hop-turns
-    rotate the kart) towards the line, until the kart moves again. Returns ``None`` when not needed.
-    """
-
-    def __init__(self, fps: int = 60, min_speed: int = 60, stuck_s: float = 1.0, phase_s: float = 0.7):
-        self.min_speed, self.stuck, self.phase = min_speed, int(stuck_s * fps), int(phase_s * fps)
+    def __init__(self, fps: int = 60, min_speed: int = 60, stuck_s: float = 1.0):
+        self.min_speed, self.stuck = min_speed, int(stuck_s * fps)
         self.slow_since: int | None = None
         self.escapes = 0                         # number of escape manoeuvres started
 
@@ -88,11 +92,7 @@ class Unsticker:
             return None
         if stuck_for == 0:
             self.escapes += 1
-        toward = "RIGHT" if bearing >= 0 else "LEFT"
-        away = "LEFT" if toward == "RIGHT" else "RIGHT"
-        if (stuck_for // self.phase) % 2 == 0:
-            return ["Y", away]                   # brake / reverse, wheels turned away from the line
-        return ["B", toward] + (["R"] if (stuck_for // 8) % 2 == 0 else [])   # hop-turns towards it
+        return ["B", "RIGHT" if bearing >= 0 else "LEFT"] + (["R"] if hop_now(stuck_for) else [])
 
 
 def needs_recovery(labels: dict) -> bool:
