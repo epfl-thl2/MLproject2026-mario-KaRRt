@@ -135,7 +135,8 @@ IMAGENET_MEAN, IMAGENET_STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 
 
 def pretrained_backbone(name: str, pretrained: bool = True) -> tuple[nn.Module, int]:
-    """ImageNet encoder without its classifier -> (module returning (B, F) features, F).
+    """ImageNet encoder without its pooling and classifier -> (module returning a (B, C, h, w)
+    feature map, C).
 
     ``pretrained=False`` builds the same architecture with random weights (tests, or loading a
     checkpoint that already contains the weights, without downloading them)."""
@@ -143,35 +144,41 @@ def pretrained_backbone(name: str, pretrained: bool = True) -> tuple[nn.Module, 
 
     if name == "resnet18":
         net = tvm.resnet18(weights=tvm.ResNet18_Weights.IMAGENET1K_V1 if pretrained else None)
-        n_features, net.fc = net.fc.in_features, nn.Identity()
-    elif name == "mobilenet_v3_small":
+        return nn.Sequential(*list(net.children())[:-2]), net.fc.in_features      # drop avgpool, fc
+    if name == "mobilenet_v3_small":
         net = tvm.mobilenet_v3_small(weights=tvm.MobileNet_V3_Small_Weights.IMAGENET1K_V1 if pretrained else None)
-        n_features, net.classifier = net.classifier[0].in_features, nn.Identity()
-    else:
-        raise ValueError(f"unknown encoder {name!r}, expected one of {ENCODERS}")
-    return net, n_features
+        return net.features, net.classifier[0].in_features
+    raise ValueError(f"unknown encoder {name!r}, expected one of {ENCODERS}")
 
 
 class PretrainedEncoder(nn.Module):
-    """M4: a frozen ImageNet encoder applied to each of the ``n_stack`` frames, the features
-    concatenated, then a small trained MLP and the heads.
+    """M4: a frozen ImageNet encoder applied to each of the ``n_stack`` frames, then trained layers.
 
     Frames are upsampled ``upsample`` times (56 x 128 -> 112 x 256 by default, the re-rendered
     resolution) and normalised with the ImageNet statistics. The encoder stays in eval mode (its
-    BatchNorm statistics are not updated) and receives no gradients, so only the MLP and the
-    heads train.
+    BatchNorm statistics are not updated) and receives no gradients. Its last feature map keeps
+    its spatial layout (no global pooling): where the road is in the image tells left from right
+    and the distance to the edge. A trained 1 x 1 convolution reduces it to ``reduce_channels``
+    on a ``GRID`` grid, the frames are concatenated, then an MLP and the heads.
     """
 
+    GRID = (4, 8)          # rows x columns of the reduced feature map (112 x 256 input / 32)
+
+
     def __init__(self, encoder: str = "resnet18", n_stack: int = 1, hidden: int = 128, dropout: float = 0.2,
-                 upsample: int = 2, pretrained: bool = True, heads=HEADS):
+                 upsample: int = 2, reduce_channels: int = 32, pretrained: bool = True, heads=HEADS):
         super().__init__()
         self.n_stack, self.upsample = n_stack, upsample
-        self.encoder, n_features = pretrained_backbone(encoder, pretrained)
+        self.encoder, n_channels = pretrained_backbone(encoder, pretrained)
         self.encoder.requires_grad_(False)
         self.register_buffer("mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1))
         self.register_buffer("std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1))
-        self.mlp = nn.Sequential(nn.Linear(n_stack * n_features, hidden), nn.ReLU(inplace=True),
-                                 nn.Dropout(dropout))
+        self.reduce = nn.Sequential(nn.Conv2d(n_channels, reduce_channels, 1, bias=False),
+                                    nn.BatchNorm2d(reduce_channels), nn.ReLU(inplace=True),
+                                    nn.AdaptiveAvgPool2d(self.GRID), nn.Flatten())
+        n_features = reduce_channels * self.GRID[0] * self.GRID[1]
+        self.mlp = nn.Sequential(nn.Dropout(dropout), nn.Linear(n_stack * n_features, hidden),
+                                 nn.ReLU(inplace=True), nn.Dropout(dropout))
         self.head = MultiHead(hidden, heads)
 
     def train(self, mode: bool = True):
@@ -185,8 +192,9 @@ class PretrainedEncoder(nn.Module):
         if self.upsample != 1:
             frames = F.interpolate(frames, scale_factor=self.upsample, mode="bilinear", align_corners=False)
         with torch.no_grad():
-            features = self.encoder((frames - self.mean) / self.std)
-        return self.head(self.mlp(features.reshape(b, -1)))
+            feature_map = self.encoder((frames - self.mean) / self.std)
+        features = self.reduce(feature_map).reshape(b, -1)          # frames of a sample side by side
+        return self.head(self.mlp(features))
 
 
 class ConstantBaseline(nn.Module):
