@@ -1,6 +1,6 @@
 # Training and baselines
 
-*Code: `smk/models.py`, `smk/training.py`, `smk/inference.py`, `scripts/train.py`, `scripts/export_model.py`. Tests: `tests/test_training.py`, `tests/test_inference.py` (synthetic runs, random weights).*
+*Code: `smk/models.py`, `smk/training.py`, `smk/augment.py`, `smk/inference.py`, `scripts/train.py`, `scripts/export_model.py`, `scripts/evaluate_camera.py`. Tests: `tests/test_training.py`, `tests/test_augment.py`, `tests/test_inference.py` (synthetic runs, random weights).*
 
 Implements the first baselines of §3 Q4–Q5 of the [technical assessment](01_technical_assessment.md) on the samples of [04_dataset.md](04_dataset.md).
 
@@ -25,6 +25,8 @@ These train M0 to M4 on the train tracks of the frozen split (`configs/splits.js
 | **M4** `PretrainedEncoder` | 1 frame (or more), upsampled to 112 × 256 | Frozen ImageNet encoder (`--encoder resnet18` or `mobilenet_v3_small`, torchvision weights, BatchNorm kept in eval mode), ImageNet normalisation, features → MLP (128) → heads. Only the MLP and heads train, which suits a small dataset. The weights are downloaded once by torchvision. |
 
 All models share the multi-head interface and are built from the training config by `smk.models.build_model`.
+
+**Camera augmentation** (`--camera-p p`, default 0): with probability p, a training sample gets a random subset of perspective warp (screen filmed off-axis), Gaussian blur, moiré pattern, glare blob and colour/exposure changes with sensor noise (`smk/augment.py`), with the same parameters for every frame of a stack. `scripts/evaluate_camera.py <run> ...` scores trained models on the clean and on the degraded validation frames, to compare a model trained with and without it.
 
 ## 2. Heads and losses
 
@@ -90,7 +92,7 @@ runs/train/<name>/      config.json, metrics.jsonl (one line per epoch), summary
 checkpoints/<name>/     best.pt  {"model": state_dict, "config": ..., "epoch": ...}
 ```
 
-Default name: `<model>-s<n_stack>-<timestamp>`, e.g. `cnn-s4-20261125-143000` (`<model>` is the encoder name for M4).
+Default name: `<model>-s<n_stack>[-cam]-<timestamp>`, e.g. `cnn-s4-20261125-143000` (`<model>` is the encoder name for M4, `-cam` marks camera augmentation).
 
 ## 7. Export for the live loop
 
