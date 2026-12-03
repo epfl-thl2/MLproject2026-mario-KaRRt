@@ -21,6 +21,7 @@ discarded). Each run's seed is in its name, so a run can be reproduced.
 import argparse
 import datetime as dt
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -32,6 +33,7 @@ from smk.recording import Episode
 from smk.reference import Reference
 
 PLAYER = "bot"
+PARTS = ("pre-race", "autopilot", "recovery", "mistake")
 STUCK_SECONDS = 15          # no progress along the line for this long: give up the run
 START_SPEED = 0.5           # tiles/s: the race has started for the bot once the kart moves
 
@@ -47,6 +49,7 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
     race_start = best_progress_frame = None
     best_progress = -np.inf
     counts = {"autopilot": 0, "recovery": 0, "mistake": 0}
+    trace = {k: [] for k in ("part", "wrong_way", "road_margin", "steer_to_line_8", "progress")}
     names = env.unwrapped.buttons
     buttons, flag = [], 0           # chosen from the previous frame's RAM, stored with their frame
     stuck = False
@@ -58,6 +61,8 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
         ep.add(env, action, info, obs, flag)
         buttons, flag = [], 0
         if info["game_mode"] != GAME_MODE_RACE:
+            for k, v in zip(trace, (0, 0, np.nan, np.nan, np.nan)):
+                trace[k].append(v)
             continue
         if oracle is None:                                   # the track is loaded once racing
             phys = physics_map(env)
@@ -77,6 +82,9 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
         else:
             buttons, part = ap_buttons, "autopilot"
         counts[part] += 1
+        for k, v in zip(trace, (PARTS.index(part), labels["wrong_way"], labels["road_margin"],
+                                labels["steer_to_line_8"], oracle.progress)):
+            trace[k].append(v)
         if oracle.progress > best_progress + 1.0:
             best_progress, best_progress_frame = oracle.progress, frame
         elif best_progress_frame is not None and frame - best_progress_frame > STUCK_SECONDS * 60:
@@ -86,8 +94,20 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
             break
     env.close()
     summary = {**ep.summary(), "stuck": stuck, "mistakes": len(mistakes.log) if mistakes else 0,
-               **{f"{k}_frames": v for k, v in counts.items()}}
+               **{f"{k}_frames": v for k, v in counts.items()},
+               "trace": {k: np.array(v) for k, v in trace.items()},
+               "mistake_log": np.array(mistakes.log if mistakes else [], dtype=object)}
     return ep, summary
+
+
+def save_debug(debug_dir: Path, ep: Episode, s: dict) -> Path:
+    """Per-frame RAM and what the bot was doing, for diagnosing a run (never under data/raw)."""
+    debug_dir.mkdir(parents=True, exist_ok=True)
+    path = debug_dir / f"{ep.state}-{ep.started}.npz"
+    np.savez(path, ram=np.array(ep.ram), actions=np.stack(ep.actions), flags=np.array(ep.flags),
+             mistake_frames=np.array([f for f, _ in s["mistake_log"]], dtype=int),
+             mistake_kinds=np.array([k for _, k in s["mistake_log"]], dtype=str), **s["trace"])
+    return path
 
 
 def main() -> None:
@@ -99,6 +119,8 @@ def main() -> None:
                    help="mean seconds between deliberate mistakes (0 = clean runs)")
     p.add_argument("--max-seconds", type=float, default=300, help="time limit per run (game time)")
     p.add_argument("--seed", type=int, default=0, help="seed of the first run; run i uses seed + i")
+    p.add_argument("--debug-dir", type=Path,
+                   help="also save every run's trace (RAM + what the bot did) here, e.g. runs/bot-debug")
     args = p.parse_args()
     try:
         tracks = bot_tracks(args.tracks)
@@ -112,6 +134,8 @@ def main() -> None:
             start = time.perf_counter()
             ep, s = drive(state, seed, args.laps, args.max_seconds, args.mistakes_every)
             took = time.perf_counter() - start
+            if args.debug_dir:
+                save_debug(args.debug_dir, ep, s)
             if s["stuck"] or s["laps_completed"] == 0:
                 print(f"{state} seed {seed}: discarded ({'stuck' if s['stuck'] else 'no lap'}, "
                       f"{s['seconds']} s game time)")
