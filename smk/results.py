@@ -45,14 +45,15 @@ class RunResult:
 
     @property
     def label(self) -> str:
-        """e.g. 'cnn-s4 @e840aa4' or 'resnet18-s1 @e840aa4' ('+dirty' = uncommitted changes,
-        no '@' = code not recorded)."""
+        """e.g. 'cnn-s4 @e840aa4' or 'resnet18-s1-cam @e840aa4' ('+dirty' = uncommitted changes,
+        no '@' = code not recorded, '-cam' = camera augmentation)."""
         cfg = self.config
         code = cfg.get("code") or {}
         commit = f" @{code['commit'][:7]}" if code.get("commit") else ""
         dirty = "+dirty" if code.get("dirty") else ""
         model = cfg.get("encoder", "pretrained") if cfg["model"] == "pretrained" else cfg["model"]
-        return f"{model}-s{cfg['n_stack']}{commit}{dirty}"
+        camera = "-cam" if cfg.get("camera_p") else ""
+        return f"{model}-s{cfg['n_stack']}{camera}{commit}{dirty}"
 
     def metric(self, head: str, key: str) -> float:
         return float(self.summary["val"][head][key])
