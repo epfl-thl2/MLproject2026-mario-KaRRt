@@ -8,6 +8,8 @@
  RAM oracle (Kenza)   ─┘   (~15 Hz)       (rules)                       └▶ audio-only driver (Kenza)
 ```
 
+See the [live copilot guide](08_live_copilot.md) for keyboard play, speech playback, and demo capture.
+
 ## 1. Interface (agreed Nov 26)
 
 ### `Perception` — what the policy consumes (one per step, ~15 Hz)

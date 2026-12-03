@@ -13,6 +13,7 @@ A real-time audio copilot that helps blind players play Super Mario Kart (SNES):
 - [Training and baselines](docs/05_training.md) — models M0–M2, heads, losses and balancing, seeds, metrics, outputs.
 - [Plan Nov 26 – Dec 3](docs/06_plan_nov26_dec03.md) — this week's goals, decisions and tasks per person.
 - [Guidance layer](docs/07_guidance.md) — model ↔ guidance ↔ TTS interface, oracle, audio-only driver, closed-loop results.
+- [Live voice copilot and demo](docs/08_live_copilot.md) — live loop, speech benchmarking, MP4 capture, and remaining work.
 
 ## Setup
 
@@ -23,14 +24,22 @@ uv pip install --python .venv/bin/python -e .                    # our `smk` pac
 cp "/path/to/Super Mario Kart (USA).sfc" integration/SuperMarioKart-Snes-v0/rom.sfc
 ```
 
-Then follow the "Reproduce" section of the [emulator check](docs/02_emulator_check.md) to create the start state.
+Run the commands below from the repository root. Generate the Time Trial start states once with `.venv/bin/python -m scripts.make_start_states`. See the [emulator check](docs/02_emulator_check.md) for setup and troubleshooting.
+
+## Live voice copilot
+
+```bash
+.venv/bin/python -m scripts.live
+```
+
+This opens Mario Circuit 1 Time Trial with guidance from the RAM oracle. Hold **X** to accelerate, steer with the **arrow keys**, and press **Esc** to quit. See the [live copilot guide](docs/08_live_copilot.md) for speech setup, checkpoints, demo recording, and verification status.
 
 ## Recording gameplay
 
 ```bash
-.venv/bin/python scripts/record.py --player <your-name>                    # Mario Circuit 1 time trial
-.venv/bin/python scripts/record.py --player <your-name> --state <name>     # another start state
-.venv/bin/python scripts/record.py --list-states
+.venv/bin/python -m scripts.record --player rihab                               # Mario Circuit 1 time trial
+.venv/bin/python -m scripts.record --player rihab --state DonutPlains1.TimeTrial
+.venv/bin/python -m scripts.record --list-states
 ```
 
 | Key | Action |
@@ -42,18 +51,20 @@ Then follow the "Reproduce" section of the [emulator check](docs/02_emulator_che
 | Enter / Right Shift | Start / Select |
 | **Tab (hold)** | flag frames as "do not learn": hold while deliberately driving into a bad spot, release to record the recovery |
 | P | pause |
-| Backspace | save episode, restart from the start state |
-| Delete | discard episode, restart |
+| Backspace (⌫, labeled Delete on Mac) | save episode, restart from the start state |
+| Forward Delete (Fn + ⌫ on Mac) | discard episode, restart |
 | F5 | save the current moment as a new start state (name typed in the terminal) |
 | Esc | save episode and quit |
 
 Episodes go to `data/raw/<player>/<state>/<timestamp>.npz` + `.json` (git-ignored). We store only **actions + RAM variables per frame** (~0.5 KB/s) plus frame checksums; the emulator is deterministic, so frames are regenerated when needed:
 
 ```bash
-.venv/bin/python scripts/rerender.py data/raw --stride 4    # 15 Hz top-half frames, checksums verified
+.venv/bin/python -m scripts.rerender data/raw --stride 4    # 15 Hz top-half frames, checksums verified
 ```
 
-**Start states for all tracks:** `python scripts/make_start_states.py` creates `<Course>.TimeTrial` for the 15 courses of the Mushroom, Flower and Star cups (~1 min; `.state` files are git-ignored, so each teammate runs it once). For anything else (other characters, Grand Prix), use `python scripts/record.py --state none --no-record`, navigate with the keyboard and press **F5** on the start line before the timer starts.
+**Start states for all tracks:** `.venv/bin/python -m scripts.make_start_states` creates `<Course>.TimeTrial` for the 15 courses of the Mushroom, Flower and Star cups in about a minute. Each teammate generates their own git-ignored `.state` files. For other characters or Grand Prix, use `.venv/bin/python -m scripts.record --state none --no-record`, navigate with the keyboard and press **F5** on the start line before the timer starts.
+
+The [team plan](docs/06_plan_nov26_dec03.md) lists the recording quota and assigned reference laps. Upload both files for each run to the shared drive and preserve the player and state folders. Use `--no-record` if you only want to practice.
 
 **Important:** keep the stable-retro commit pinned in `requirements.txt` — a different emulator build may replay recordings differently (`rerender.py` will report the divergence).
 
@@ -62,6 +73,7 @@ Episodes go to `data/raw/<player>/<state>/<timestamp>.npz` + `.json` (git-ignore
 - `integration/SuperMarioKart-Snes-v0/` — our stable-retro game integration (RAM variables, ROM hash).
 - `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`), track surfaces (`track.py`), RAM autopilot (`autopilot.py`), reference lines (`reference.py`), labels (`labels.py`), training data (`dataset.py`), models (`models.py`), training and metrics (`training.py`), run comparison (`results.py`).
 - `scripts/record.py`, `scripts/rerender.py` — keyboard recorder and frame regeneration.
+- `scripts/live.py`, `scripts/benchmark_speech.py` — live voice copilot, MP4 recording, and TTS benchmarking.
 - `scripts/make_start_states.py` — Time Trial start states for all 15 unlocked courses (`<Course>.TimeTrial`).
 - `scripts/make_reference.py`, `scripts/make_labels.py` — reference line per track (`--all` for every track), labels per episode.
 - `scripts/check_dataset.py` — dataset sizes, class balance and labelled sample images.
