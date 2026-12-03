@@ -5,13 +5,12 @@
 Implements the first baselines of §3 Q4–Q5 of the [technical assessment](01_technical_assessment.md) on the samples of [04_dataset.md](04_dataset.md).
 
 ```bash
-VAL=(20261124-153813 20261124-164733 20261124-183442)
-.venv/bin/python scripts/train.py --model constant --val-runs "${VAL[@]}"
-.venv/bin/python scripts/train.py --model cnn --n-stack 1 --val-runs "${VAL[@]}"
-.venv/bin/python scripts/train.py --model cnn --n-stack 4 --val-runs "${VAL[@]}"
+.venv/bin/python scripts/train.py --model constant
+.venv/bin/python scripts/train.py --model cnn --n-stack 1
+.venv/bin/python scripts/train.py --model cnn --n-stack 4
 ```
 
-These train M0, M1 and M2. Use the array form `VAL=(...)` with `"${VAL[@]}"`: it works in both zsh (the macOS default shell) and bash, whereas zsh does not split a plain string variable into separate names.
+These train M0, M1 and M2 on the train tracks of the frozen split (`configs/splits.json`) and validate on its val tracks; see §3.
 
 ## 1. Models
 
@@ -44,17 +43,24 @@ Each loss uses only the non-masked samples of the batch (`IGNORE` / NaN from the
 
 AdamW (lr 1e-3, weight decay 1e-4), cosine learning-rate schedule, 15 epochs, batch 128, mirror augmentation p = 0.5, seed 0. After every epoch the model is evaluated on the validation runs; the epoch with the best `turn_class_16` macro-F1 is kept. Device: Apple GPU (`mps`) when available, else CUDA, else CPU. All settings are command-line options (`--help`) and saved with each run.
 
-**Validation runs.** Pass them explicitly (`--val-runs`). Current temporary set: 2 clean runs + 1 wrong-way run (the other wrong-way run stays in training). Recovery and pipe-bump runs exist only once each and stay in training until a second run of each is recorded.
+**Validation.** Two modes (`--split`, saved with each run):
+
+- `tracks` (default): train on every run of the train tracks, validate on every run of the val tracks (`smk/splits.py`). This measures generalisation to an unseen track, the main claim of the report. Runs on the test tracks are never loaded, and tracks outside the split (recorded only to build references) are not used.
+- `runs`: validate on chosen runs of the train tracks (`--val-runs`, the array form `VAL=(...)` with `"${VAL[@]}"` works in both zsh and bash). This was the single-track setup on Mario Circuit 1 (2 clean runs + 1 wrong-way run) and stays useful to compare against the held-out-track score.
+
+```bash
+VAL=(20261124-153813 20261124-164733 20261124-183442)
+.venv/bin/python scripts/train.py --model cnn --n-stack 4 --split runs --val-runs "${VAL[@]}"
+```
 
 ## 4. Seeds and comparison
 
 A single training run is noisy (validation macro-F1 can swing by several points between epochs and seeds). To compare models, train each configuration with several seeds and report mean ± standard deviation:
 
 ```bash
-VAL=(20261124-153813 20261124-164733 20261124-183442)
 for seed in 0 1 2; do
-  .venv/bin/python scripts/train.py --model cnn --n-stack 1 --seed $seed --val-runs "${VAL[@]}"
-  .venv/bin/python scripts/train.py --model cnn --n-stack 4 --seed $seed --val-runs "${VAL[@]}"
+  .venv/bin/python scripts/train.py --model cnn --n-stack 1 --seed $seed
+  .venv/bin/python scripts/train.py --model cnn --n-stack 4 --seed $seed
 done
 .venv/bin/python scripts/compare_runs.py --out runs/compare.md
 ```
