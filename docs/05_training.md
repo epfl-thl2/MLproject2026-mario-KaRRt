@@ -1,6 +1,6 @@
 # Training and baselines
 
-*Code: `smk/models.py`, `smk/training.py`, `smk/augment.py`, `smk/inference.py`, `scripts/train.py`, `scripts/export_model.py`, `scripts/evaluate_camera.py`. Tests: `tests/test_training.py`, `tests/test_augment.py`, `tests/test_inference.py` (synthetic runs, random weights).*
+*Code: `smk/models.py`, `smk/training.py`, `smk/augment.py`, `smk/inference.py`, `smk/results.py`, `scripts/train.py`, `scripts/cross_validate.py`, `scripts/export_model.py`, `scripts/evaluate_camera.py`. Tests: `tests/test_training.py`, `tests/test_results.py`, `tests/test_augment.py`, `tests/test_inference.py` (synthetic runs, random weights).*
 
 Implements the first baselines of §3 Q4–Q5 of the [technical assessment](01_technical_assessment.md) on the samples of [04_dataset.md](04_dataset.md).
 
@@ -73,6 +73,14 @@ done
 
 `compare_runs.py` (`smk/results.py`) groups runs whose configuration differs only by the seed and prints a Markdown table, warning if the runs do not share the same validation runs. Each run also records its **code version** in `config.json` (git commit + whether there were uncommitted changes); runs from different code are never averaged together, and the table labels each group with its commit (e.g. `cnn-s4 @e840aa4`). Without it, a run trained before a loss change was once averaged with runs trained after it.
 
+**Leave-one-track-out cross-validation.** One validation track is a thin basis for the main claim (generalisation to unseen tracks), and the best epoch is chosen on it. `cross_validate.py` holds out each train / val track with recorded runs in turn (`train.py --holdout-track`): train on the other tracks, validate on it, for each seed. Each track gets the mean over its seeds; the result is the mean ± standard deviation over tracks, every track counting the same. The test tracks are never used.
+
+```bash
+.venv/bin/python scripts/cross_validate.py --tag m2 --seeds 0 1 2 --model cnn --n-stack 4 --epochs 8
+```
+
+Options other than `--tag`, `--seeds` and `--tracks` go to `train.py`. Output: a Markdown table in the terminal and `runs/cv/<tag>.md` / `.json`. Runs are named `cv-<tag>-<track>-s<seed>` and reused if finished, so an interrupted run resumes. Cost: (tracks × seeds) trainings, e.g. 6 × 3 = 18; the best validation epoch usually comes early, so `--epochs 8` keeps it to about an hour for M1 / M2 on an M3 Mac.
+
 ## 5. Metrics
 
 | Target | Metrics |
@@ -113,7 +121,7 @@ message = policy.step(perception)             # smk.guidance.GuidancePolicy
 
 ## 8. Limitations
 
-- The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; the final numbers come from the test tracks, evaluated once at the end.
+- The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; leave-one-track-out cross-validation (§4) spreads this over all tracks, and the final numbers come from the test tracks, evaluated once at the end.
 - One validation track (Ghost Valley 2), recorded by one player with clean runs only so far: few wrong-way frames, so the `wrong_way` scores are not meaningful yet.
 - The results above use the first label version, where the turn thresholds were the same at every horizon (15° / 60°), so `sharp_left` / `sharp_right` never occurred at 8 tiles on Mario Circuit 1. Since the team decision of Nov 26 the thresholds scale with the horizon (7.5° / 30° at 8 tiles, 15° / 60° at 16, 30° / 120° at 32; see [03_labels.md](03_labels.md)): regenerate the labels (`make_labels.py`) before training again; results with the two label versions are not comparable. Classes absent from a validation set still show `n/a` and are left out of macro-F1.
 - Loss weights, width and epochs are first choices, not tuned.
