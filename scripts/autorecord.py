@@ -26,14 +26,15 @@ from pathlib import Path
 import numpy as np
 
 from smk.autopilot import Autopilot
-from smk.bot import LineFollower, MistakeMaker, bot_tracks, needs_recovery
+from smk.bot import LineFollower, MistakeMaker, Unsticker, bot_tracks, needs_recovery
 from smk.env import GAME_MODE_RACE, make_env, physics_map
 from smk.oracle import OracleLabeler
 from smk.recording import Episode
 from smk.reference import Reference
 
 PLAYER = "bot"
-PARTS = ("pre-race", "autopilot", "recovery", "mistake")
+PARTS = ("pre-race", "autopilot", "recovery", "mistake", "escape")
+CRUISING_SPEED = 300        # raw RAM speed: new mistakes only start above it (not while recovering)
 STUCK_SECONDS = 15          # no progress along the line for this long: give up the run
 START_SPEED = 0.5           # tiles/s: the race has started for the bot once the kart moves
 
@@ -46,9 +47,10 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
                  started=f"{dt.datetime.now():%Y%m%d-%H%M%S}-seed{seed}")
     rng = np.random.default_rng(seed)
     autopilot = follower = oracle = mistakes = None
+    unsticker = Unsticker()
     race_start = best_progress_frame = None
     best_progress = -np.inf
-    counts = {"autopilot": 0, "recovery": 0, "mistake": 0}
+    counts = {"autopilot": 0, "recovery": 0, "mistake": 0, "escape": 0}
     trace = {k: [] for k in ("part", "wrong_way", "road_margin", "steer_to_line_8", "progress")}
     names = env.unwrapped.buttons
     buttons, flag = [], 0           # chosen from the previous frame's RAM, stored with their frame
@@ -73,9 +75,13 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
             race_start = frame
             mistakes = MistakeMaker(rng, mean_gap_s=mistakes_every)
         ap_buttons = autopilot.buttons(info)
-        override, flag = (mistakes.step(frame - race_start, ap_buttons, labels["wrong_way"])
-                          if mistakes else (None, 0))
-        if override is not None:
+        escape = unsticker.step(frame, info["speed"], labels["steer_to_line_8"]) if race_start is not None else None
+        calm = not needs_recovery(labels) and info["speed"] > CRUISING_SPEED
+        override, flag = (mistakes.step(frame - race_start, ap_buttons, labels["wrong_way"], can_start=calm)
+                          if mistakes and escape is None else (None, 0))
+        if escape is not None:
+            buttons, flag, part = escape, 1, "escape"
+        elif override is not None:
             buttons, part = override, "mistake"
         elif needs_recovery(labels):
             buttons, part = follower.buttons(labels, frame), "recovery"
@@ -94,6 +100,7 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
             break
     env.close()
     summary = {**ep.summary(), "stuck": stuck, "mistakes": len(mistakes.log) if mistakes else 0,
+               "escapes": unsticker.escapes,
                **{f"{k}_frames": v for k, v in counts.items()},
                "trace": {k: np.array(v) for k, v in trace.items()},
                "mistake_log": np.array(mistakes.log if mistakes else [], dtype=object)}
@@ -138,13 +145,13 @@ def main() -> None:
                 save_debug(args.debug_dir, ep, s)
             if s["stuck"] or s["laps_completed"] == 0:
                 print(f"{state} seed {seed}: discarded ({'stuck' if s['stuck'] else 'no lap'}, "
-                      f"{s['seconds']} s game time)")
+                      f"{s['seconds']} s game time, {s['escapes']} escapes)")
             else:
                 path = ep.save()
                 print(f"{state} seed {seed}: {path.name} | {s['laps_completed']} laps, {s['seconds']} s game "
                       f"in {took:.0f} s | on road {s['on_road_fraction']:.0%} | {s['mistakes']} mistakes, "
                       f"flagged {s['flagged_frames'] / max(s['frames'], 1):.0%}, "
-                      f"recovery {s['recovery_frames'] / max(s['race_frames'], 1):.0%}")
+                      f"recovery {s['recovery_frames'] / max(s['race_frames'], 1):.0%}, {s['escapes']} escapes")
             seed += 1
 
 

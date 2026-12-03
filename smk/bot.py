@@ -5,6 +5,9 @@ off the road every ray is empty, and after a U-turn it happily follows the road 
 whenever the kart is off the road or going the wrong way, ``LineFollower`` takes over and steers
 back towards the reference line (pure pursuit on the oracle's ``steer_to_line_8``).
 
+``Unsticker`` gets the kart free when it stops, typically nose against a wall: a Super Mario Kart
+kart cannot turn at standstill, so pressing accelerate and steer just pushes into the wall.
+
 ``MistakeMaker`` makes the runs "messy" on purpose: every few seconds it overrides the driver with a
 random mistake (drift to an edge, coast, turn around and drive the wrong way). Frames where a
 mistake is being made are flagged exactly like holding Tab while recording: their geometry labels
@@ -61,6 +64,37 @@ class LineFollower:
         return btns
 
 
+class Unsticker:
+    """Escape manoeuvre after ``stuck_s`` seconds below ``min_speed`` (raw RAM speed units).
+
+    Alternates ``phase_s`` of braking / reversing (Y) with the wheels turned away from the line,
+    then ``phase_s`` of accelerating with hops (R, pressed every other 8 frames, so hop-turns
+    rotate the kart) towards the line, until the kart moves again. Returns ``None`` when not needed.
+    """
+
+    def __init__(self, fps: int = 60, min_speed: int = 60, stuck_s: float = 1.0, phase_s: float = 0.7):
+        self.min_speed, self.stuck, self.phase = min_speed, int(stuck_s * fps), int(phase_s * fps)
+        self.slow_since: int | None = None
+        self.escapes = 0                         # number of escape manoeuvres started
+
+    def step(self, frame: int, speed: int, bearing: float) -> list[str] | None:
+        if speed >= self.min_speed:
+            self.slow_since = None
+            return None
+        if self.slow_since is None:
+            self.slow_since = frame
+        stuck_for = frame - self.slow_since - self.stuck
+        if stuck_for < 0:
+            return None
+        if stuck_for == 0:
+            self.escapes += 1
+        toward = "RIGHT" if bearing >= 0 else "LEFT"
+        away = "LEFT" if toward == "RIGHT" else "RIGHT"
+        if (stuck_for // self.phase) % 2 == 0:
+            return ["Y", away]                   # brake / reverse, wheels turned away from the line
+        return ["B", toward] + (["R"] if (stuck_for // 8) % 2 == 0 else [])   # hop-turns towards it
+
+
 def needs_recovery(labels: dict) -> bool:
     """Off the road or going the wrong way: situations the autopilot cannot handle."""
     return bool(labels["wrong_way"]) or labels["road_margin"] < 0
@@ -100,11 +134,13 @@ class MistakeMaker:
         self.current = {"kind": kind, "direction": direction, "end": end, "phase": "turn", "drive": length}
         self.log.append((frame, kind))
 
-    def step(self, frame: int, driver_buttons: list[str], wrong_way: bool) -> tuple[list[str] | None, int]:
+    def step(self, frame: int, driver_buttons: list[str], wrong_way: bool,
+             can_start: bool = True) -> tuple[list[str] | None, int]:
         """``frame``: frames since the race started; ``driver_buttons``: what the autopilot would press
-        (it follows the road even the wrong way, which the wrong-way drive needs)."""
+        (it follows the road even the wrong way, which the wrong-way drive needs); ``can_start``:
+        whether a new mistake may start now (not while the kart is still recovering from one)."""
         if self.current is None:
-            if self.mean_gap <= 0 or frame < self.next_start:
+            if self.mean_gap <= 0 or frame < self.next_start or not can_start:
                 return None, 0
             self._start(frame)
         m = self.current
@@ -114,8 +150,10 @@ class MistakeMaker:
             self.current = None
             self.next_start = frame + max(self._gap(), self.fps)       # at least 1 s of recovery
             return None, 0
-        if m["kind"] == "drift" or (m["kind"] == "uturn" and m["phase"] == "turn"):
+        if m["kind"] == "drift":
             return ["B", m["direction"]], 1
+        if m["kind"] == "uturn" and m["phase"] == "turn":       # half throttle: a tighter turn, not a
+            return (["B"] if frame % 2 else []) + [m["direction"]], 1   # flight across the grass
         if m["kind"] == "coast":
             return [b for b in driver_buttons if b != "B"], 1
         return list(driver_buttons), 1                                   # wrong-way drive

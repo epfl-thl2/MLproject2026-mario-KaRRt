@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from smk import bot
-from smk.bot import MISTAKES, LineFollower, MistakeMaker, bot_tracks, needs_recovery
+from smk.bot import MISTAKES, LineFollower, MistakeMaker, Unsticker, bot_tracks, needs_recovery
 
 
 def labels(bearing_deg=0.0, wrong_way=False, road_margin=1.0):
@@ -55,7 +55,9 @@ def test_uturn_turns_until_wrong_way_then_drives_on():
     turned = first_mistake + 30                               # facing the wrong way 0.5 s later
     steps = run(maker, frames=first_mistake + 400, wrong_way=lambda f: f >= turned)
     turning = [b for b, _ in steps[first_mistake:turned]]
-    assert all(b[0] == "B" and b[1] == turning[0][1] for b in turning)       # hold one direction
+    direction = turning[0][-1]
+    assert all(b[-1] == direction for b in turning)                          # hold one direction
+    assert 0.4 < np.mean(["B" in b for b in turning]) < 0.6                  # at half throttle
     assert steps[turned + 10][0] == ["B", "LEFT"]            # then the driver's buttons, still flagged
     assert steps[turned + 10][1] == 1
 
@@ -80,3 +82,21 @@ def test_bot_tracks_keep_validation_and_test_human(monkeypatch, tmp_path):
         bot_tracks()                                          # B has no reference line
     with pytest.raises(ValueError):
         MistakeMaker(np.random.default_rng(0), kinds=("crash",))
+
+
+def test_mistakes_wait_while_recovering():
+    maker = MistakeMaker(np.random.default_rng(3), mean_gap_s=1, warmup_s=0)
+    assert all(maker.step(f, ["B"], False, can_start=False) == (None, 0) for f in range(600))
+    assert maker.log == []
+    assert any(flag for _, flag in (maker.step(f, ["B"], False) for f in range(600, 1200)))
+
+
+def test_unsticker_escapes_only_when_stopped():
+    u = Unsticker(stuck_s=1.0, phase_s=0.5)
+    assert all(u.step(f, 500, 0.3) is None for f in range(200))              # moving: nothing to do
+    stopped = [u.step(f, 0, 0.3) for f in range(200, 400)]                   # line to the right
+    assert all(b is None for b in stopped[:60]) and u.escapes == 1           # waits 1 s first
+    backing, hopping = stopped[60:90], stopped[90:120]
+    assert all(b == ["Y", "LEFT"] for b in backing)                          # reverse, wheels away
+    assert all(b[:2] == ["B", "RIGHT"] for b in hopping) and any("R" in b for b in hopping)
+    assert u.step(400, 500, 0.3) is None and u.slow_since is None            # moving again: reset
