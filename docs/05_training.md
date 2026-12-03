@@ -1,6 +1,6 @@
 # Training and baselines
 
-*Code: `smk/models.py`, `smk/training.py`, `scripts/train.py`. Tests: `tests/test_training.py` (synthetic runs, random weights).*
+*Code: `smk/models.py`, `smk/training.py`, `smk/inference.py`, `scripts/train.py`, `scripts/export_model.py`. Tests: `tests/test_training.py`, `tests/test_inference.py` (synthetic runs, random weights).*
 
 Implements the first baselines of §3 Q4–Q5 of the [technical assessment](01_technical_assessment.md) on the samples of [04_dataset.md](04_dataset.md).
 
@@ -92,7 +92,24 @@ checkpoints/<name>/     best.pt  {"model": state_dict, "config": ..., "epoch": .
 
 Default name: `<model>-s<n_stack>-<timestamp>`, e.g. `cnn-s4-20261125-143000` (`<model>` is the encoder name for M4).
 
-## 7. Limitations
+## 7. Export for the live loop
+
+```bash
+.venv/bin/python scripts/export_model.py --best
+```
+
+`--best` picks the run with the best validation `turn_class_16` macro-F1 on the track split (M0 excluded); a run name can be given instead. It writes `checkpoints/<run>/model.pt` (weights, training config, head layout, validation metrics) and `checkpoints/<run>/latency.json` (median and 95th percentile time per prediction on each available device; the budget at 15 Hz is 67 ms). In the live loop:
+
+```python
+from smk.inference import Predictor
+predictor = Predictor("checkpoints/<run>/model.pt")
+perception = predictor.perception(obs, t)     # every 4th emulator frame (15 Hz), obs = full screen
+message = policy.step(perception)             # smk.guidance.GuidancePolicy
+```
+
+`Predictor` keeps the frame history and applies the training preprocessing (top half of the screen, HUD blacked out, 2× average pooling). `perception()` fills the turn classes, warning and wrong-way probabilities and road margin; `moving` comes from the caller, and the heads the model does not have (`steer_side`, `next_turn_*`, `steer_angle`) keep their defaults. Call `reset()` at the start of a race.
+
+## 8. Limitations
 
 - The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; the final numbers come from the test tracks, evaluated once at the end.
 - One validation track (Ghost Valley 2), recorded by one player with clean runs only so far: few wrong-way frames, so the `wrong_way` scores are not meaningful yet.
