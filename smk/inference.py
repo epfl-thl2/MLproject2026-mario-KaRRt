@@ -37,7 +37,7 @@ def preprocess(obs: np.ndarray, factor: int = DEFAULT_FACTOR) -> np.ndarray:
 
 def export(checkpoint: Path, out: Path, metrics: dict | None = None) -> Path:
     """Write a self-contained model file: weights + training config + head layout + metrics."""
-    ckpt = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    ckpt = torch.load(checkpoint, map_location="cpu", weights_only=True)
     cfg = TrainConfig(**ckpt["config"])
     if cfg.model == "constant":
         raise ValueError("the constant baseline (M0) is a reference, not a model to deploy")
@@ -53,7 +53,7 @@ class Predictor:
     """Stateful wrapper around an exported model: frames in, head outputs / Perception out."""
 
     def __init__(self, path: str | Path, device: str = "cpu"):
-        data = torch.load(path, map_location="cpu", weights_only=False)
+        data = torch.load(path, map_location="cpu", weights_only=True)
         if data.get("format") != FORMAT:
             raise ValueError(f"{path}: not an exported model (run scripts/export_model.py)")
         self.config = TrainConfig(**data["config"])
