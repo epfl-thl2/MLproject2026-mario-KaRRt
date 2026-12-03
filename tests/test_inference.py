@@ -1,0 +1,74 @@
+"""Export and live-inference tests (random weights, no recordings needed)."""
+from dataclasses import asdict
+
+import numpy as np
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from smk.dataset import HUD_ROWS  # noqa: E402
+from smk.guidance import Perception  # noqa: E402
+from smk.inference import Predictor, export, preprocess  # noqa: E402
+from smk.models import HEADS, build_model  # noqa: E402
+from smk.training import TrainConfig  # noqa: E402
+
+
+def screen(value=200, seed=None):
+    if seed is None:
+        return np.full((224, 256, 3), value, np.uint8)
+    return np.random.default_rng(seed).integers(0, 256, (224, 256, 3), dtype=np.uint8)
+
+
+def save_checkpoint(tmp_path, **cfg_kwargs):
+    torch.manual_seed(0)
+    cfg = TrainConfig(width=8, hidden=16, **cfg_kwargs)
+    model = build_model(cfg, pretrained=False).eval()
+    path = tmp_path / "best.pt"
+    torch.save({"model": model.state_dict(), "config": asdict(cfg), "epoch": 3}, path)
+    return path, model
+
+
+def test_preprocess_matches_training_input():
+    x = preprocess(screen())
+    assert x.shape == (56, 128, 3) and x.dtype == np.uint8
+    assert (x[:HUD_ROWS // 2] == 0).all() and (x[HUD_ROWS // 2:] == 200).all()
+    assert np.array_equal(preprocess(screen()[:112]), x)              # already cropped top half
+    with pytest.raises(ValueError):
+        preprocess(np.zeros((100, 256, 3), np.uint8))
+
+
+@pytest.mark.parametrize("model,n_stack", [("cnn", 4), ("gru", 2)])
+def test_exported_predictor_matches_the_model(tmp_path, model, n_stack):
+    ckpt, net = save_checkpoint(tmp_path, model=model, n_stack=n_stack)
+    path = export(ckpt, tmp_path / "model.pt", {"turn_class_16": {"macro_f1": 0.5}})
+    predictor = Predictor(path)
+    frames = [screen(seed=i) for i in range(3)]
+    for f in frames:
+        out = predictor.predict(f)
+    # expected: the last n_stack frames (the first one repeated at the start), oldest first
+    history = ([frames[0]] * n_stack + frames)[-n_stack:]
+    x = torch.from_numpy(np.stack([preprocess(f) for f in history])).permute(0, 3, 1, 2).float() / 255
+    with torch.no_grad():
+        expected = net(x.reshape(1, -1, 56, 128))
+    assert np.allclose(out["turn_class_16"], torch.softmax(expected["turn_class_16"][0], -1).numpy(), atol=1e-5)
+    assert out["turn_warning"] == pytest.approx(float(torch.sigmoid(expected["turn_warning"][0])), abs=1e-5)
+    assert {h.name for h in HEADS} == set(out) and np.isclose(out["act_steer"].sum(), 1)
+
+
+def test_perception_and_reset(tmp_path):
+    ckpt, _ = save_checkpoint(tmp_path, model="cnn", n_stack=2)
+    predictor = Predictor(export(ckpt, tmp_path / "model.pt"))
+    p = predictor.perception(screen(seed=0), t=1.5, moving=False)
+    assert isinstance(p, Perception) and p.t == 1.5 and not p.moving
+    assert 0 <= p.turn_class_16 < 5 and 0 <= p.warning_p <= 1 and 0 <= p.wrong_way_p <= 1
+    predictor.reset()
+    assert len(predictor.frames) == 0
+
+
+def test_export_rejects_the_constant_baseline_and_plain_checkpoints(tmp_path):
+    torch.save({"model": {}, "config": asdict(TrainConfig(model="constant")), "epoch": 0}, tmp_path / "m0.pt")
+    with pytest.raises(ValueError, match="constant"):
+        export(tmp_path / "m0.pt", tmp_path / "out.pt")
+    ckpt, _ = save_checkpoint(tmp_path, model="cnn")
+    with pytest.raises(ValueError, match="export"):
+        Predictor(ckpt)
