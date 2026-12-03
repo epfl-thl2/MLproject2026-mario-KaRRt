@@ -63,6 +63,9 @@ def parse_args() -> tuple[TrainConfig, argparse.Namespace]:
     p.add_argument("--split", choices=["tracks", "runs"], default=defaults.split,
                    help="tracks: frozen train / val tracks (configs/splits.json); "
                         "runs: validation runs chosen among the train-track runs")
+    p.add_argument("--holdout-track", metavar="TRACK",
+                   help="leave-one-track-out: validate on this train / val track, train on the others "
+                        "(see scripts/cross_validate.py)")
     p.add_argument("--val-runs", nargs="+", metavar="RUN", default=[],
                    help="with --split runs: validation run names "
                         "(default: 20%% of the runs at random, not recommended)")
@@ -72,6 +75,8 @@ def parse_args() -> tuple[TrainConfig, argparse.Namespace]:
     cfg = TrainConfig(**{k: v for k, v in vars(args).items() if k in fields})
     if cfg.split == "tracks" and cfg.val_runs:
         p.error("--val-runs only applies to --split runs (--split tracks validates on the val tracks)")
+    if cfg.holdout_track and cfg.split != "tracks":
+        p.error("--holdout-track only applies to --split tracks")
     return cfg, args
 
 
@@ -118,7 +123,8 @@ def main() -> None:
                         datefmt="%H:%M:%S")
     seed_everything(cfg.seed)
     label = cfg.encoder if cfg.model == "pretrained" else cfg.model
-    name = args.name or f"{label}-s{cfg.n_stack}{'-cam' if cfg.camera_p else ''}-{dt.datetime.now():%Y%m%d-%H%M%S}"
+    suffix = ("-cam" if cfg.camera_p else "") + (f"-ho{cfg.holdout_track}" if cfg.holdout_track else "")
+    name = args.name or f"{label}-s{cfg.n_stack}{suffix}-{dt.datetime.now():%Y%m%d-%H%M%S}"
 
     try:
         train_runs, val_runs = load_split(cfg)

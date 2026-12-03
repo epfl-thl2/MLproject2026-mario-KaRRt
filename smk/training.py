@@ -188,6 +188,7 @@ class TrainConfig:
     seed: int = 0
     device: str = "auto"
     split: str = "tracks"               # "tracks" (frozen split, configs/splits.json) or "runs"
+    holdout_track: str | None = None    # leave-one-track-out: validate on this train / val track
     val_runs: list[str] = field(default_factory=list)
 
 
@@ -196,9 +197,20 @@ def load_split(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
     into training or model selection.
 
     'tracks': runs of the train tracks / of the val tracks of the frozen split (smk.splits).
+              With ``cfg.holdout_track`` (leave-one-track-out): validate on that track, train on
+              the other train and val tracks.
     'runs':   runs of the train tracks, validation = ``cfg.val_runs`` (random if empty).
     """
     train_tracks, val_tracks = splits.tracks("train"), splits.tracks("val")
+    if cfg.holdout_track:
+        pool = train_tracks + val_tracks
+        if cfg.split != "tracks":
+            raise ValueError("a held-out track needs split='tracks'")
+        if cfg.holdout_track not in pool:
+            raise ValueError(f"{cfg.holdout_track!r} is not a train or val track {pool}; "
+                             "test tracks are only used for the final evaluation")
+        train_tracks = [t for t in pool if t != cfg.holdout_track]
+        val_tracks = [cfg.holdout_track]
     if cfg.split == "tracks":
         runs = load_runs(find_runs(tracks=train_tracks + val_tracks))
         train_runs, val_runs = split_by_track_lists(runs, train_tracks, val_tracks)

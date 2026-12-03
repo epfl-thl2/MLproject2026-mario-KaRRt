@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from smk.results import compare, format_table, load_results
+from smk.results import compare, cross_validation, format_cross_validation, format_table, load_results
 
 
 def write_run(train_dir, name, seed, f1, model="cnn", n_stack=1, **extra):
@@ -54,3 +54,31 @@ def test_labels_name_the_encoder_and_camera_augmentation(tmp_path):
     write_run(tmp_path, "a", 0, 0.7, model="pretrained", encoder="resnet18")
     write_run(tmp_path, "b", 0, 0.7, model="gru", n_stack=8, camera_p=0.5)
     assert sorted(r["label"] for r in compare(load_results(train_dir=tmp_path))) == ["gru-s8-cam", "resnet18-s1"]
+
+
+def test_cross_validation_averages_seeds_then_tracks(tmp_path):
+    write_run(tmp_path, "a0", 0, 0.4, holdout_track="A")
+    write_run(tmp_path, "a1", 1, 0.6, holdout_track="A")                   # track A: mean 0.5
+    write_run(tmp_path, "b0", 0, 0.9, holdout_track="B")                   # track B: 0.9
+    cv = cross_validation(load_results(train_dir=tmp_path))
+    assert cv["label"] == "cnn-s1" and list(cv["folds"]) == ["A", "B"]
+    assert cv["folds"]["A"]["F1@16"] == pytest.approx(0.5) and cv["folds"]["A"]["seeds"] == [0, 1]
+    mean, std = cv["overall"]["F1@16"]
+    assert mean == pytest.approx(0.7) and std == pytest.approx(0.2828, abs=1e-3)   # tracks weigh the same
+    table = format_cross_validation(cv)
+    assert "| A | 2 |" in table and "**0.700 ± 0.283**" in table
+
+
+def test_cross_validation_rejects_mixed_runs(tmp_path):
+    write_run(tmp_path, "a", 0, 0.5, holdout_track="A")
+    write_run(tmp_path, "b", 0, 0.5, n_stack=4, holdout_track="B")
+    with pytest.raises(ValueError, match="configuration"):
+        cross_validation(load_results(train_dir=tmp_path))
+    write_run(tmp_path, "c", 0, 0.5)
+    with pytest.raises(ValueError, match="held-out"):
+        cross_validation(load_results(["c"], train_dir=tmp_path))
+
+
+def test_label_names_the_held_out_track(tmp_path):
+    write_run(tmp_path, "a", 0, 0.5, holdout_track="GhostValley1")
+    assert compare(load_results(train_dir=tmp_path))[0]["label"] == "cnn-s1 [GhostValley1]"

@@ -45,15 +45,16 @@ class RunResult:
 
     @property
     def label(self) -> str:
-        """e.g. 'cnn-s4 @e840aa4' or 'resnet18-s1-cam @e840aa4' ('+dirty' = uncommitted changes,
-        no '@' = code not recorded, '-cam' = camera augmentation)."""
+        """e.g. 'cnn-s4 @e840aa4' or 'resnet18-s1-cam [GhostValley1] @e840aa4' ('+dirty' = uncommitted
+        changes, no '@' = code not recorded, '-cam' = camera augmentation, [track] = held-out track)."""
         cfg = self.config
         code = cfg.get("code") or {}
         commit = f" @{code['commit'][:7]}" if code.get("commit") else ""
         dirty = "+dirty" if code.get("dirty") else ""
         model = cfg.get("encoder", "pretrained") if cfg["model"] == "pretrained" else cfg["model"]
         camera = "-cam" if cfg.get("camera_p") else ""
-        return f"{model}-s{cfg['n_stack']}{camera}{commit}{dirty}"
+        holdout = f" [{cfg['holdout_track']}]" if cfg.get("holdout_track") else ""
+        return f"{model}-s{cfg['n_stack']}{camera}{holdout}{commit}{dirty}"
 
     def metric(self, head: str, key: str) -> float:
         return float(self.summary["val"][head][key])
@@ -103,4 +104,49 @@ def format_table(rows: list[dict], metrics=METRICS) -> str:
             cells.append(f"{mean:.{precision}f} ± {std:.{precision}f}" if len(row["seeds"]) > 1
                          else f"{mean:.{precision}f}")
         lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def cross_validation(results: list[RunResult], metrics=METRICS) -> dict:
+    """Leave-one-track-out summary of runs trained with ``--holdout-track``.
+
+    Per held-out track: the mean over its seeds. Overall: mean and standard deviation over the
+    tracks of those per-track means, so every track counts the same whatever its number of runs.
+    All runs must share one configuration (same settings and code, apart from track and seed).
+    """
+    by_track = defaultdict(list)
+    for r in results:
+        if not r.config.get("holdout_track"):
+            raise ValueError(f"{r.name} was not trained with a held-out track")
+        by_track[r.config["holdout_track"]].append(r)
+    configs = {json.dumps({k: v for k, v in r.config.items() if k not in NOT_IN_GROUP_KEY | {"holdout_track"}},
+                          sort_keys=True) for r in results}
+    if len(configs) > 1:
+        raise ValueError("the runs do not share one configuration (settings or code differ)")
+    folds = {}
+    for track, runs in sorted(by_track.items()):
+        folds[track] = {"seeds": sorted(r.config["seed"] for r in runs)}
+        for column, head, key in metrics:
+            folds[track][column] = float(np.mean([r.metric(head, key) for r in runs]))
+    overall = {}
+    for column, _, _ in metrics:
+        values = np.array([fold[column] for fold in folds.values()])
+        overall[column] = (float(values.mean()), float(values.std(ddof=1)) if len(values) > 1 else 0.0)
+    return {"label": results[0].label.split(" [")[0], "folds": folds, "overall": overall}
+
+
+def format_cross_validation(cv: dict, metrics=METRICS) -> str:
+    """Markdown table: one row per held-out track (mean over seeds), then mean ± std over tracks."""
+    header = ["held-out track", "seeds"] + [column for column, _, _ in metrics]
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    for track, fold in cv["folds"].items():
+        cells = [track, str(len(fold["seeds"]))]
+        cells += [f"{fold[c]:.1f}" if c.startswith("MAE") else f"{fold[c]:.3f}" for c, _, _ in metrics]
+        lines.append("| " + " | ".join(cells) + " |")
+    cells = [f"**mean ± std over {len(cv['folds'])} tracks**", ""]
+    for column, _, _ in metrics:
+        mean, std = cv["overall"][column]
+        precision = 1 if column.startswith("MAE") else 3
+        cells.append(f"**{mean:.{precision}f} ± {std:.{precision}f}**")
+    lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
