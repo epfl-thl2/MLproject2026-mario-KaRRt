@@ -142,9 +142,20 @@ def test_pretrained_encoder_is_frozen(encoder):
     model = PretrainedEncoder(encoder, n_stack=2, hidden=16, pretrained=False)
     assert_head_shapes(model(torch.rand(2, 6, 56, 128)), 2)
     assert not any(p.requires_grad for p in model.encoder.parameters())
-    assert count_parameters(model) == sum(p.numel() for m in (model.mlp, model.head) for p in m.parameters())
+    trained = (model.reduce, model.mlp, model.head)
+    assert count_parameters(model) == sum(p.numel() for m in trained for p in m.parameters())
     model.train()
     assert model.mlp.training and not model.encoder.training     # BatchNorm statistics stay fixed
+
+
+def test_pretrained_encoder_sees_where_things_are():
+    """Global pooling would make a left-right flip invisible to the heads; the spatial grid does not."""
+    pytest.importorskip("torchvision")
+    torch.manual_seed(0)
+    model = PretrainedEncoder("resnet18", hidden=16, pretrained=False).eval()
+    x = torch.zeros(1, 3, 56, 128)
+    x[..., :32] = 1.0                                             # bright block on the left
+    assert not torch.allclose(model(x)[MAIN_HEAD], model(x.flip(-1))[MAIN_HEAD])
 
 
 @pytest.mark.parametrize("name,n_stack", [("cnn", 4), ("gru", 3), ("pretrained", 1)])
