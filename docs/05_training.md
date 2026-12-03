@@ -59,6 +59,16 @@ VAL=(20261124-153813 20261124-164733 20261124-183442)
 .venv/bin/python scripts/train.py --model cnn --n-stack 4 --split runs --val-runs "${VAL[@]}"
 ```
 
+**Track balance.** The training runs are unevenly spread over tracks (Mario Circuit 1: 23 of 36 runs, about 60 % of the samples on Dec 3), so the model can learn that track's look more than turns in general. Two options, to compare against the unbalanced default:
+
+- `--max-runs-per-track N`: keep at most N training runs per track (a random subset drawn with `--seed`; validation runs are never capped). Equal data per track, but fewer samples.
+- `--balance-tracks`: keep every run but draw the samples of each epoch so every training track counts the same (`WeightedRandomSampler`, with replacement). The loss class weights are still computed on the unweighted training frames.
+
+```bash
+.venv/bin/python scripts/train.py --model cnn --n-stack 4 --max-runs-per-track 4
+.venv/bin/python scripts/train.py --model cnn --n-stack 4 --balance-tracks
+```
+
 ## 4. Seeds and comparison
 
 A single training run is noisy (validation macro-F1 can swing by several points between epochs and seeds). To compare models, train each configuration with several seeds and report mean ± standard deviation:
