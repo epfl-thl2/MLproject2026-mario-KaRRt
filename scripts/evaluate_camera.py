@@ -22,7 +22,7 @@ CKPT_DIR = REPO / "checkpoints"
 
 
 def evaluate_run(name: str, camera_p: float, seed: int, device: torch.device) -> dict:
-    ckpt = torch.load(CKPT_DIR / name / "best.pt", map_location="cpu", weights_only=False)
+    ckpt = torch.load(CKPT_DIR / name / "best.pt", map_location="cpu", weights_only=True)
     cfg = TrainConfig(**ckpt["config"])
     if cfg.model == "constant":
         raise SystemExit(f"{name}: the constant baseline ignores the image, nothing to test")
