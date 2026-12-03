@@ -3,6 +3,8 @@
     M0  ConstantBaseline   no image: majority class / mean value per head (fitted on train)
     M1  SmallCNN, n_stack=1    one frame (3 x 56 x 128)
     M2  SmallCNN, n_stack=4    four consecutive frames stacked on channels (12 x 56 x 128)
+    M3  RecurrentCNN           the M1 encoder on each of n_stack frames, then a GRU over time
+    M4  PretrainedEncoder      frozen ImageNet encoder (ResNet-18 / MobileNetV3) + trained heads
 
 Every model returns a dict ``{head_name: tensor}``: logits (B, n_classes) for class heads and
 raw values (B,) for binary (logit) and regression heads. See ``HEADS`` and smk/training.py.
@@ -14,6 +16,7 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 from torch import nn
+from torch.nn import functional as F
 
 from smk.dataset import HORIZONS, IGNORE, STEER_CLASSES, TURN_CLASSES, Run
 
@@ -67,6 +70,20 @@ class MultiHead(nn.Module):
         return out
 
 
+def cnn_encoder(c_in: int, width: int, dropout: float) -> nn.Sequential:
+    """Four stride-2 conv blocks (56 x 128 -> 4 x 8), global average pooling, dropout.
+    Output: (B, 4 * width) features."""
+    return nn.Sequential(
+        conv_block(c_in, width, 5),
+        conv_block(width, 2 * width, 3),
+        conv_block(2 * width, 4 * width, 3),
+        conv_block(4 * width, 4 * width, 3),
+        nn.AdaptiveAvgPool2d(1),
+        nn.Flatten(),
+        nn.Dropout(dropout),
+    )
+
+
 class SmallCNN(nn.Module):
     """Four stride-2 conv blocks (56 x 128 -> 4 x 8), global average pooling, dropout, heads.
 
@@ -77,19 +94,99 @@ class SmallCNN(nn.Module):
     def __init__(self, n_stack: int = 1, width: int = 32, dropout: float = 0.2, heads=HEADS):
         super().__init__()
         self.n_stack = n_stack
-        self.encoder = nn.Sequential(
-            conv_block(3 * n_stack, width, 5),
-            conv_block(width, 2 * width, 3),
-            conv_block(2 * width, 4 * width, 3),
-            conv_block(4 * width, 4 * width, 3),
-            nn.AdaptiveAvgPool2d(1),
-            nn.Flatten(),
-            nn.Dropout(dropout),
-        )
+        self.encoder = cnn_encoder(3 * n_stack, width, dropout)
         self.head = MultiHead(4 * width, heads)
 
     def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
         return self.head(self.encoder(x))
+
+
+def split_frames(x: torch.Tensor, n_stack: int) -> torch.Tensor:
+    """(B, n_stack * 3, H, W) channel-stacked frames -> (B * n_stack, 3, H, W), oldest first."""
+    b, _, h, w = x.shape
+    return x.reshape(b * n_stack, 3, h, w)
+
+
+class RecurrentCNN(nn.Module):
+    """M3: the same small CNN encodes each of the ``n_stack`` frames separately (shared weights),
+    a GRU reads the sequence of frame features, its last hidden state feeds the heads.
+
+    Unlike M2, which mixes the frames in its first layer, the GRU can use a longer history
+    (e.g. 8 frames = 0.5 s at 15 Hz) at the cost of ``n_stack`` encoder passes per sample.
+    """
+
+    def __init__(self, n_stack: int = 8, width: int = 32, dropout: float = 0.2, hidden: int = 128,
+                 heads=HEADS):
+        super().__init__()
+        self.n_stack = n_stack
+        self.encoder = cnn_encoder(3, width, dropout)
+        self.gru = nn.GRU(4 * width, hidden, batch_first=True)
+        self.head = MultiHead(hidden, heads)
+
+    def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
+        b = x.shape[0]
+        features = self.encoder(split_frames(x, self.n_stack)).reshape(b, self.n_stack, -1)
+        _, last = self.gru(features)               # last: (1, B, hidden)
+        return self.head(last[0])
+
+
+ENCODERS = ("resnet18", "mobilenet_v3_small")
+IMAGENET_MEAN, IMAGENET_STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
+
+
+def pretrained_backbone(name: str, pretrained: bool = True) -> tuple[nn.Module, int]:
+    """ImageNet encoder without its classifier -> (module returning (B, F) features, F).
+
+    ``pretrained=False`` builds the same architecture with random weights (tests, or loading a
+    checkpoint that already contains the weights, without downloading them)."""
+    from torchvision import models as tvm   # imported here: torchvision is only needed for M4
+
+    if name == "resnet18":
+        net = tvm.resnet18(weights=tvm.ResNet18_Weights.IMAGENET1K_V1 if pretrained else None)
+        n_features, net.fc = net.fc.in_features, nn.Identity()
+    elif name == "mobilenet_v3_small":
+        net = tvm.mobilenet_v3_small(weights=tvm.MobileNet_V3_Small_Weights.IMAGENET1K_V1 if pretrained else None)
+        n_features, net.classifier = net.classifier[0].in_features, nn.Identity()
+    else:
+        raise ValueError(f"unknown encoder {name!r}, expected one of {ENCODERS}")
+    return net, n_features
+
+
+class PretrainedEncoder(nn.Module):
+    """M4: a frozen ImageNet encoder applied to each of the ``n_stack`` frames, the features
+    concatenated, then a small trained MLP and the heads.
+
+    Frames are upsampled ``upsample`` times (56 x 128 -> 112 x 256 by default, the re-rendered
+    resolution) and normalised with the ImageNet statistics. The encoder stays in eval mode (its
+    BatchNorm statistics are not updated) and receives no gradients, so only the MLP and the
+    heads train.
+    """
+
+    def __init__(self, encoder: str = "resnet18", n_stack: int = 1, hidden: int = 128, dropout: float = 0.2,
+                 upsample: int = 2, pretrained: bool = True, heads=HEADS):
+        super().__init__()
+        self.n_stack, self.upsample = n_stack, upsample
+        self.encoder, n_features = pretrained_backbone(encoder, pretrained)
+        self.encoder.requires_grad_(False)
+        self.register_buffer("mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1))
+        self.register_buffer("std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1))
+        self.mlp = nn.Sequential(nn.Linear(n_stack * n_features, hidden), nn.ReLU(inplace=True),
+                                 nn.Dropout(dropout))
+        self.head = MultiHead(hidden, heads)
+
+    def train(self, mode: bool = True):
+        super().train(mode)
+        self.encoder.eval()                        # frozen: keep the ImageNet BatchNorm statistics
+        return self
+
+    def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
+        b = x.shape[0]
+        frames = split_frames(x, self.n_stack)
+        if self.upsample != 1:
+            frames = F.interpolate(frames, scale_factor=self.upsample, mode="bilinear", align_corners=False)
+        with torch.no_grad():
+            features = self.encoder((frames - self.mean) / self.std)
+        return self.head(self.mlp(features.reshape(b, -1)))
 
 
 class ConstantBaseline(nn.Module):
@@ -118,6 +215,29 @@ class ConstantBaseline(nn.Module):
             shape = (x.shape[0], h.n_classes) if h.kind == "class" else (x.shape[0],)
             out[h.name] = getattr(self, f"const_{h.name}").expand(shape).clone()
         return out
+
+
+MODELS = ("constant", "cnn", "gru", "pretrained")
+
+
+def build_model(cfg, train_runs: list[Run] | None = None, pretrained: bool = True, heads=HEADS) -> nn.Module:
+    """The model described by a ``smk.training.TrainConfig`` (or its saved dict values).
+
+    ``train_runs`` is only needed for the constant baseline. ``pretrained=False`` skips the
+    ImageNet download for M4, e.g. when the weights are loaded from a checkpoint afterwards.
+    """
+    if cfg.model == "constant":
+        if train_runs is None:
+            raise ValueError("the constant baseline needs the training runs")
+        return ConstantBaseline(train_runs, heads)
+    if cfg.model == "cnn":
+        return SmallCNN(cfg.n_stack, cfg.width, cfg.dropout, heads)
+    if cfg.model == "gru":
+        return RecurrentCNN(cfg.n_stack, cfg.width, cfg.dropout, cfg.hidden, heads)
+    if cfg.model == "pretrained":
+        return PretrainedEncoder(cfg.encoder, cfg.n_stack, cfg.hidden, cfg.dropout,
+                                 pretrained=pretrained, heads=heads)
+    raise ValueError(f"unknown model {cfg.model!r}, expected one of {MODELS}")
 
 
 def count_parameters(model: nn.Module) -> int:

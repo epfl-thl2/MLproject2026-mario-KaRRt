@@ -170,10 +170,13 @@ def evaluate(model: nn.Module, loader: DataLoader, device: torch.device, heads=H
 
 @dataclass
 class TrainConfig:
-    model: str = "cnn"                  # "cnn" (M1 / M2 via n_stack) or "constant" (M0)
+    model: str = "cnn"                  # "constant" (M0), "cnn" (M1 / M2 via n_stack), "gru" (M3),
+                                        # "pretrained" (M4), see smk.models.build_model
     n_stack: int = 1
-    width: int = 32
+    width: int = 32                     # cnn / gru: channels of the first conv layer
     dropout: float = 0.2
+    hidden: int = 128                   # gru: hidden state size; pretrained: MLP size
+    encoder: str = "resnet18"           # pretrained: "resnet18" or "mobilenet_v3_small"
     epochs: int = 15
     batch_size: int = 128
     lr: float = 1e-3
