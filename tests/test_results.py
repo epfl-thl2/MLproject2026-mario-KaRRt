@@ -50,7 +50,7 @@ def test_runs_from_different_code_are_not_averaged(tmp_path):
     assert [r["label"] for r in rows] == ["cnn-s1 @aaaaaaa", "cnn-s1 @bbbbbbb+dirty"]
 
 
-def test_labels_name_the_encoder(tmp_path):
+def test_labels_name_the_encoder_and_camera_augmentation(tmp_path):
     write_run(tmp_path, "a", 0, 0.7, model="pretrained", encoder="resnet18")
-    write_run(tmp_path, "b", 0, 0.7, model="gru", n_stack=8)
-    assert sorted(r["label"] for r in compare(load_results(train_dir=tmp_path))) == ["gru-s8", "resnet18-s1"]
+    write_run(tmp_path, "b", 0, 0.7, model="gru", n_stack=8, camera_p=0.5)
+    assert sorted(r["label"] for r in compare(load_results(train_dir=tmp_path))) == ["gru-s8-cam", "resnet18-s1"]

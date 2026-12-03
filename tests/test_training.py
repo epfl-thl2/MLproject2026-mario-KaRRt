@@ -197,12 +197,15 @@ def test_fit_writes_outputs(tmp_path):
     assert len(lines) == 2 and summary["val_runs"] == ["run2"]
 
 
-def test_fit_gru(tmp_path):
+def test_fit_gru_with_camera_augmentation(tmp_path):
+    pytest.importorskip("torchvision")
     runs = make_runs()
-    cfg = TrainConfig(model="gru", n_stack=2, epochs=1, batch_size=16, width=8, hidden=16, device="cpu")
+    cfg = TrainConfig(model="gru", n_stack=2, epochs=1, batch_size=16, width=8, hidden=16, camera_p=1.0,
+                      device="cpu")
     val = fit(build_model(cfg), runs[:2], runs[2:], cfg, tmp_path / "out", tmp_path / "ckpt")
     assert 0.0 <= val[MAIN_HEAD]["macro_f1"] <= 1.0
-    assert json.loads((tmp_path / "out" / "config.json").read_text())["model"] == "gru"
+    saved = json.loads((tmp_path / "out" / "config.json").read_text())
+    assert saved["model"] == "gru" and saved["camera_p"] == 1.0
 
 
 def test_fit_constant_baseline(tmp_path):

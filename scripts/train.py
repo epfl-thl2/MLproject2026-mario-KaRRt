@@ -7,7 +7,8 @@
     .venv/bin/python scripts/train.py --model pretrained --encoder resnet18
 
 M0 = constant baseline, M1 = CNN on 1 frame, M2 = CNN on 4 stacked frames, M3 = CNN per frame + GRU,
-M4 = frozen ImageNet encoder + trained heads (smk/models.py). By default (--split tracks) the
+M4 = frozen ImageNet encoder + trained heads (smk/models.py). --camera-p adds the synthetic camera
+degradation of smk/augment.py to the training samples. By default (--split tracks) the
 model trains on the train tracks of configs/splits.json and is validated on the val tracks; runs on
 the test tracks are never loaded. --split runs validates on chosen runs of the train tracks:
 
@@ -33,11 +34,9 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from smk import splits  # noqa: E402
-from smk.dataset import (REPO, TURN_CLASSES, Run, find_runs, load_runs, split_by_run,  # noqa: E402
-                         split_by_track_lists)
+from smk.dataset import REPO, TURN_CLASSES  # noqa: E402
 from smk.models import ENCODERS, HEADS, MAIN_HEAD, MODELS, build_model, count_parameters  # noqa: E402
-from smk.training import TrainConfig, fit, seed_everything  # noqa: E402
+from smk.training import TrainConfig, fit, load_split, seed_everything  # noqa: E402
 
 log = logging.getLogger("train")
 
@@ -57,6 +56,8 @@ def parse_args() -> tuple[TrainConfig, argparse.Namespace]:
     p.add_argument("--weight-decay", type=float, default=defaults.weight_decay)
     p.add_argument("--mirror-p", type=float, default=defaults.mirror_p,
                    help="mirror augmentation probability")
+    p.add_argument("--camera-p", type=float, default=defaults.camera_p,
+                   help="synthetic camera degradation probability (smk/augment.py)")
     p.add_argument("--seed", type=int, default=defaults.seed)
     p.add_argument("--device", default=defaults.device, help="auto, mps, cuda or cpu")
     p.add_argument("--split", choices=["tracks", "runs"], default=defaults.split,
@@ -72,24 +73,6 @@ def parse_args() -> tuple[TrainConfig, argparse.Namespace]:
     if cfg.split == "tracks" and cfg.val_runs:
         p.error("--val-runs only applies to --split runs (--split tracks validates on the val tracks)")
     return cfg, args
-
-
-def load_split(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
-    """(train, val) runs. Test-track runs are never loaded, so they cannot leak into training."""
-    train_tracks, val_tracks = splits.tracks("train"), splits.tracks("val")
-    if cfg.split == "tracks":
-        train_runs, val_runs = split_by_track_lists(load_runs(find_runs(tracks=train_tracks + val_tracks)),
-                                                    train_tracks, val_tracks)
-        if not train_runs or not val_runs:
-            raise SystemExit(f"need runs on both the train tracks {train_tracks} and the val tracks "
-                             f"{val_tracks} (with frames and labels: make_labels.py + rerender.py)")
-        return train_runs, val_runs
-    runs = load_runs(find_runs(tracks=train_tracks))
-    if len(runs) < 2:
-        raise SystemExit("need at least 2 runs with frames and labels (make_labels.py + rerender.py)")
-    if not cfg.val_runs:
-        log.warning("no --val-runs given: random validation split (may contain no hard scenarios)")
-    return split_by_run(runs, seed=cfg.seed, val_names=cfg.val_runs or None)
 
 
 def save_confusion(cm: np.ndarray, classes: list[str], title: str, path) -> None:
@@ -135,9 +118,12 @@ def main() -> None:
                         datefmt="%H:%M:%S")
     seed_everything(cfg.seed)
     label = cfg.encoder if cfg.model == "pretrained" else cfg.model
-    name = args.name or f"{label}-s{cfg.n_stack}-{dt.datetime.now():%Y%m%d-%H%M%S}"
+    name = args.name or f"{label}-s{cfg.n_stack}{'-cam' if cfg.camera_p else ''}-{dt.datetime.now():%Y%m%d-%H%M%S}"
 
-    train_runs, val_runs = load_split(cfg)
+    try:
+        train_runs, val_runs = load_split(cfg)
+    except ValueError as err:
+        raise SystemExit(str(err)) from None
     for part, part_runs in (("train", train_runs), ("val", val_runs)):
         per_track = sorted(Counter(r.track for r in part_runs).items())
         log.info("%s: %d runs, %d samples | %s", part, len(part_runs), sum(len(r) for r in part_runs),
