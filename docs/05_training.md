@@ -22,7 +22,7 @@ These train M0 to M4 on the train tracks of the frozen split (`configs/splits.js
 | **M1** `SmallCNN(n_stack=1)` | 1 frame, 3 × 56 × 128 | 4 stride-2 conv blocks (5×5 then 3×3, 32-64-128-128 channels, BatchNorm, ReLU) → global average pooling → dropout → heads. ~0.25 M parameters. |
 | **M2** `SmallCNN(n_stack=4)` | 4 frames, 12 × 56 × 128 | Same network; only the first layer differs. Consecutive 15 Hz frames show motion (speed, rotation, drift). |
 | **M3** `RecurrentCNN(n_stack=8)` | 8 frames (0.5 s) | The M1 encoder applied to each frame separately (shared weights), a GRU (hidden 128) over the 8 feature vectors, its last state → heads. Unlike M2, which mixes the frames in its first layer, it can use a longer history. |
-| **M4** `PretrainedEncoder` | 1 frame (or more), upsampled to 112 × 256 | Frozen ImageNet encoder (`--encoder resnet18` or `mobilenet_v3_small`, torchvision weights, BatchNorm kept in eval mode), ImageNet normalisation, features → MLP (128) → heads. Only the MLP and heads train, which suits a small dataset. The weights are downloaded once by torchvision. |
+| **M4** `PretrainedEncoder` | 1 frame (or more), upsampled to 112 × 256 | Frozen ImageNet encoder (`--encoder resnet18` or `mobilenet_v3_small`, torchvision weights, BatchNorm kept in eval mode), ImageNet normalisation. The last feature map keeps its spatial layout (no global pooling, so the heads see *where* the road is): a trained 1×1 conv reduces it to 32 channels on a 4 × 8 grid → MLP (128) → heads. Only these layers train, which suits a small dataset. The weights are downloaded once by torchvision. |
 
 All models share the multi-head interface and are built from the training config by `smk.models.build_model`.
 
