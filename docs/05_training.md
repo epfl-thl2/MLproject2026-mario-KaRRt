@@ -69,6 +69,8 @@ VAL=(20261124-153813 20261124-164733 20261124-183442)
 .venv/bin/python scripts/train.py --model cnn --n-stack 4 --balance-tracks
 ```
 
+**Players.** By default every player folder under `data/raw/` is used, including the `bot` runs of `scripts/autorecord.py`. `--players rita kenza rihab` keeps only those players' runs (training and validation), e.g. to compare training with and without bot data; run names and labels show the selection (`cnn-s4-kenza+rihab+rita`).
+
 ## 4. Seeds and comparison
 
 A single training run is noisy (validation macro-F1 can swing by several points between epochs and seeds). To compare models, train each configuration with several seeds and report mean ± standard deviation:

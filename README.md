@@ -65,7 +65,7 @@ Episodes go to `data/raw/<player>/<state>/<timestamp>.npz` + `.json` (git-ignore
 - `scripts/make_start_states.py` — Time Trial start states for all 15 unlocked courses (`<Course>.TimeTrial`).
 - `scripts/make_reference.py`, `scripts/make_labels.py` — reference line per track (`--all` for every track), labels per episode.
 - `scripts/check_dataset.py` — dataset sizes, class balance and labelled sample images.
-- `scripts/train.py` — train and evaluate a model (M0 constant baseline, M1/M2 small CNN, M3 CNN + GRU, M4 frozen pretrained encoder; `--camera-p` camera augmentation; `--balance-tracks` / `--max-runs-per-track` track balance).
+- `scripts/train.py` — train and evaluate a model (M0 constant baseline, M1/M2 small CNN, M3 CNN + GRU, M4 frozen pretrained encoder; `--camera-p` camera augmentation; `--balance-tracks` / `--max-runs-per-track` track balance; `--players` to select whose runs).
 - `scripts/compare_runs.py` — compare finished runs, mean ± std over seeds (Markdown table).
 - `scripts/cross_validate.py` — leave-one-track-out cross-validation of one configuration.
 - `scripts/export_model.py`, `smk/inference.py` — export the best model for the live loop (`Predictor`) and measure its latency.
