@@ -1,6 +1,6 @@
 # Training and baselines
 
-*Code: `smk/models.py`, `smk/training.py`, `scripts/train.py`. Tests: `tests/test_training.py` (synthetic runs).*
+*Code: `smk/models.py`, `smk/training.py`, `scripts/train.py`. Tests: `tests/test_training.py` (synthetic runs, random weights).*
 
 Implements the first baselines of §3 Q4–Q5 of the [technical assessment](01_technical_assessment.md) on the samples of [04_dataset.md](04_dataset.md).
 
@@ -8,9 +8,11 @@ Implements the first baselines of §3 Q4–Q5 of the [technical assessment](01_t
 .venv/bin/python scripts/train.py --model constant
 .venv/bin/python scripts/train.py --model cnn --n-stack 1
 .venv/bin/python scripts/train.py --model cnn --n-stack 4
+.venv/bin/python scripts/train.py --model gru --n-stack 8
+.venv/bin/python scripts/train.py --model pretrained --encoder resnet18
 ```
 
-These train M0, M1 and M2 on the train tracks of the frozen split (`configs/splits.json`) and validate on its val tracks; see §3.
+These train M0 to M4 on the train tracks of the frozen split (`configs/splits.json`) and validate on its val tracks; see §3.
 
 ## 1. Models
 
@@ -19,8 +21,10 @@ These train M0, M1 and M2 on the train tracks of the frozen split (`configs/spli
 | **M0** `ConstantBaseline` | none | Training majority class (class heads), majority value (binary heads), mean (regression heads). The floor every model must beat. |
 | **M1** `SmallCNN(n_stack=1)` | 1 frame, 3 × 56 × 128 | 4 stride-2 conv blocks (5×5 then 3×3, 32-64-128-128 channels, BatchNorm, ReLU) → global average pooling → dropout → heads. ~0.25 M parameters. |
 | **M2** `SmallCNN(n_stack=4)` | 4 frames, 12 × 56 × 128 | Same network; only the first layer differs. Consecutive 15 Hz frames show motion (speed, rotation, drift). |
+| **M3** `RecurrentCNN(n_stack=8)` | 8 frames (0.5 s) | The M1 encoder applied to each frame separately (shared weights), a GRU (hidden 128) over the 8 feature vectors, its last state → heads. Unlike M2, which mixes the frames in its first layer, it can use a longer history. |
+| **M4** `PretrainedEncoder` | 1 frame (or more), upsampled to 112 × 256 | Frozen ImageNet encoder (`--encoder resnet18` or `mobilenet_v3_small`, torchvision weights, BatchNorm kept in eval mode), ImageNet normalisation, features → MLP (128) → heads. Only the MLP and heads train, which suits a small dataset. The weights are downloaded once by torchvision. |
 
-M3 (CNN → GRU) and M4 (frozen pretrained encoder) follow the same multi-head interface.
+All models share the multi-head interface and are built from the training config by `smk.models.build_model`.
 
 ## 2. Heads and losses
 
@@ -86,7 +90,7 @@ runs/train/<name>/      config.json, metrics.jsonl (one line per epoch), summary
 checkpoints/<name>/     best.pt  {"model": state_dict, "config": ..., "epoch": ...}
 ```
 
-Default name: `<model>-s<n_stack>-<timestamp>`, e.g. `cnn-s4-20261125-143000`.
+Default name: `<model>-s<n_stack>-<timestamp>`, e.g. `cnn-s4-20261125-143000` (`<model>` is the encoder name for M4).
 
 ## 7. Limitations
 
