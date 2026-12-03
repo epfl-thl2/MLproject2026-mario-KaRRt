@@ -19,11 +19,11 @@ import torch
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_recall_fscore_support
 from torch import nn
 from torch.nn import functional as F
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 
 from smk import splits
-from smk.dataset import (IGNORE, REPO, Run, SMKDataset, class_weights, find_runs, load_runs, split_by_run,
-                         split_by_track_lists)
+from smk.dataset import (IGNORE, REPO, Run, SMKDataset, cap_runs_per_track, class_weights, find_runs, load_runs,
+                         split_by_run, split_by_track_lists)
 from smk.models import HEADS, MAIN_HEAD, Head
 
 log = logging.getLogger(__name__)
@@ -189,18 +189,28 @@ class TrainConfig:
     device: str = "auto"
     split: str = "tracks"               # "tracks" (frozen split, configs/splits.json) or "runs"
     holdout_track: str | None = None    # leave-one-track-out: validate on this train / val track
+    max_runs_per_track: int | None = None   # keep at most this many training runs per track
+    balance_tracks: bool = False        # sample so every training track counts the same per epoch
     val_runs: list[str] = field(default_factory=list)
 
 
 def load_split(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
-    """(train, val) runs for ``cfg.split``. Test-track runs are never loaded, so they cannot leak
-    into training or model selection.
+    """(train, val) runs for ``cfg.split``, with at most ``cfg.max_runs_per_track`` training runs
+    per track (random subset drawn with ``cfg.seed``). Test-track runs are never loaded, so they
+    cannot leak into training or model selection.
 
     'tracks': runs of the train tracks / of the val tracks of the frozen split (smk.splits).
               With ``cfg.holdout_track`` (leave-one-track-out): validate on that track, train on
               the other train and val tracks.
     'runs':   runs of the train tracks, validation = ``cfg.val_runs`` (random if empty).
     """
+    train_runs, val_runs = _split_runs(cfg)
+    if cfg.max_runs_per_track:
+        train_runs = cap_runs_per_track(train_runs, cfg.max_runs_per_track, cfg.seed)
+    return train_runs, val_runs
+
+
+def _split_runs(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
     train_tracks, val_tracks = splits.tracks("train"), splits.tracks("val")
     if cfg.holdout_track:
         pool = train_tracks + val_tracks
@@ -226,6 +236,15 @@ def load_split(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
     if not cfg.val_runs:
         log.warning("no --val-runs given: random validation split (may contain no hard scenarios)")
     return split_by_run(runs, seed=cfg.seed, val_names=cfg.val_runs or None)
+
+
+def track_balanced_sampler(dataset: SMKDataset) -> WeightedRandomSampler:
+    """Draws samples (with replacement, ``len(dataset)`` per epoch) so that every track has the same
+    expected number of samples, however many runs and frames it has."""
+    tracks = np.array([dataset.runs[ri].track for ri in dataset.index[:, 0]])
+    _, inverse, counts = np.unique(tracks, return_inverse=True, return_counts=True)
+    weights = torch.as_tensor(1.0 / counts[inverse], dtype=torch.double)
+    return WeightedRandomSampler(weights, num_samples=len(dataset), replacement=True)
 
 
 def positive_weight(train_runs, key: str, cap: float = MAX_POS_WEIGHT) -> float:
@@ -283,8 +302,10 @@ def fit(model: nn.Module, train_runs, val_runs, cfg: TrainConfig, out_dir: Path,
     model.to(device)
     (out_dir / "config.json").write_text(json.dumps({**asdict(cfg), "code": code_version()}, indent=2))
 
-    train_loader = DataLoader(SMKDataset(train_runs, cfg.n_stack, cfg.mirror_p, cfg.camera_p),
-                              batch_size=cfg.batch_size, shuffle=True, drop_last=True)
+    train_set = SMKDataset(train_runs, cfg.n_stack, cfg.mirror_p, cfg.camera_p)
+    sampler = track_balanced_sampler(train_set) if cfg.balance_tracks else None
+    train_loader = DataLoader(train_set, batch_size=cfg.batch_size, shuffle=sampler is None, sampler=sampler,
+                              drop_last=True)
     val_loader = DataLoader(SMKDataset(val_runs, cfg.n_stack, mirror_p=0.0), batch_size=4 * cfg.batch_size)
     balancing = make_balancing(train_runs, heads, mirror=cfg.mirror_p > 0, device=device)
     log.info("loss balancing: %s",

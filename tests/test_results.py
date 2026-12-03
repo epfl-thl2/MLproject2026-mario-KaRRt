@@ -82,3 +82,8 @@ def test_cross_validation_rejects_mixed_runs(tmp_path):
 def test_label_names_the_held_out_track(tmp_path):
     write_run(tmp_path, "a", 0, 0.5, holdout_track="GhostValley1")
     assert compare(load_results(train_dir=tmp_path))[0]["label"] == "cnn-s1 [GhostValley1]"
+
+
+def test_label_names_track_balancing_options(tmp_path):
+    write_run(tmp_path, "a", 0, 0.5, n_stack=4, max_runs_per_track=4, balance_tracks=True)
+    assert compare(load_results(train_dir=tmp_path))[0]["label"] == "cnn-s4-max4-bal"

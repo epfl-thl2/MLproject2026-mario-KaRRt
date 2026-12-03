@@ -11,7 +11,7 @@ from smk.models import (HEADS, MAIN_HEAD, ConstantBaseline, Head, PretrainedEnco
                         SmallCNN, build_model, count_parameters)
 from smk.training import (MAX_POS_WEIGHT, TrainConfig, binary_metrics, class_metrics, evaluate,  # noqa: E402
                           fit, load_split, make_balancing, masked_loss, positive_weight, seed_everything,
-                          total_loss)
+                          total_loss, track_balanced_sampler)
 
 H, W = 16, 32
 
@@ -237,8 +237,8 @@ def test_code_version_outside_git(tmp_path):
 def three_tracks(monkeypatch):
     """Runs on train tracks A, B, val track C and test track T, without files on disk."""
     import smk.training as training
-    runs = [Run(f"run_{t}", "p", t, np.zeros((4, 1, 1, 3), np.uint8), np.arange(4), np.ones(4, bool))
-            for t in "ABCT"]
+    runs = [Run(f"run_{t}{i}", "p", t, np.zeros((4, 1, 1, 3), np.uint8), np.arange(4), np.ones(4, bool))
+            for t in "ABCT" for i in range(1 + 2 * (t == "A"))]                 # 3 runs on A, 1 elsewhere
     parts = {"train": ["A", "B"], "val": ["C"], "test": ["T"]}
     monkeypatch.setattr(training.splits, "tracks", lambda part: list(parts[part]))
     monkeypatch.setattr(training, "find_runs", lambda tracks: list(tracks))
@@ -246,7 +246,7 @@ def three_tracks(monkeypatch):
 
 
 def tracks_of(runs):
-    return sorted(r.track for r in runs)
+    return sorted({r.track for r in runs})
 
 
 def test_load_split_uses_the_frozen_tracks(three_tracks):
@@ -261,3 +261,30 @@ def test_load_split_holds_out_one_track(three_tracks):
         load_split(TrainConfig(holdout_track="T"))
     with pytest.raises(ValueError, match="split"):
         load_split(TrainConfig(holdout_track="A", split="runs"))
+
+
+def test_load_split_caps_training_runs_only(three_tracks):
+    assert len(load_split(TrainConfig())[0]) == 4                             # A has 3 runs, B 1
+    train, val = load_split(TrainConfig(max_runs_per_track=1))
+    assert len(train) == 2 and tracks_of(train) == ["A", "B"] and tracks_of(val) == ["C"]
+    train, val = load_split(TrainConfig(max_runs_per_track=1, holdout_track="B"))
+    assert tracks_of(train) == ["A", "C"] and tracks_of(val) == ["B"]
+
+
+def test_track_balanced_sampler_equalises_tracks():
+    from smk.dataset import SMKDataset
+    big, small = (Run(name, "p", track, np.zeros((n, 2, 2, 3), np.uint8), np.arange(n), np.ones(n, bool),
+                      {"turn_class_16": np.zeros(n, np.int64)}) for name, track, n in (("a", "A", 90), ("b", "B", 10)))
+    dataset = SMKDataset([big, small])
+    torch.manual_seed(0)
+    drawn = list(track_balanced_sampler(dataset))
+    share_b = np.mean([dataset.runs[dataset.index[i, 0]].track == "B" for i in drawn])
+    assert len(drawn) == 100 and 0.35 < share_b < 0.65                       # 10 % of the frames, ~50 % of draws
+
+
+def test_fit_with_track_balancing(tmp_path):
+    runs = make_runs()
+    runs[1].track = "B"
+    cfg = TrainConfig(epochs=1, batch_size=16, width=8, device="cpu", balance_tracks=True)
+    val = fit(SmallCNN(width=8), runs[:2], runs[2:], cfg, tmp_path / "out", tmp_path / "ckpt")
+    assert 0.0 <= val[MAIN_HEAD]["macro_f1"] <= 1.0

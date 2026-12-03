@@ -276,6 +276,20 @@ def split_by_track(runs: list[Run], test_tracks) -> tuple[list[Run], list[Run]]:
     return [r for r in runs if r.track not in test_tracks], [r for r in runs if r.track in test_tracks]
 
 
+def cap_runs_per_track(runs: list[Run], max_runs: int, seed: int = 0) -> list[Run]:
+    """At most ``max_runs`` runs per track (a random subset drawn with ``seed`` where a track has
+    more), in the original order. Used on the training runs so one heavily recorded track does not
+    dominate; validation runs are never capped."""
+    if max_runs < 1:
+        raise ValueError("max_runs must be >= 1")
+    rng = np.random.default_rng(seed)
+    keep = set()
+    for track in sorted({r.track for r in runs}):
+        ids = [i for i, r in enumerate(runs) if r.track == track]
+        keep.update(ids if len(ids) <= max_runs else rng.choice(ids, max_runs, replace=False).tolist())
+    return [r for i, r in enumerate(runs) if i in keep]
+
+
 def split_by_track_lists(runs: list[Run], train_tracks, val_tracks) -> tuple[list[Run], list[Run]]:
     """(train, val) runs of the given tracks, e.g. the frozen split of ``smk.splits``.
 
