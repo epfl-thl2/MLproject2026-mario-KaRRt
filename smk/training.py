@@ -191,13 +191,14 @@ class TrainConfig:
     holdout_track: str | None = None    # leave-one-track-out: validate on this train / val track
     max_runs_per_track: int | None = None   # keep at most this many training runs per track
     balance_tracks: bool = False        # sample so every training track counts the same per epoch
+    players: list[str] | None = None    # only runs of these players (folder names, e.g. "rita", "bot")
     val_runs: list[str] = field(default_factory=list)
 
 
 def load_split(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
-    """(train, val) runs for ``cfg.split``, with at most ``cfg.max_runs_per_track`` training runs
-    per track (random subset drawn with ``cfg.seed``). Test-track runs are never loaded, so they
-    cannot leak into training or model selection.
+    """(train, val) runs for ``cfg.split``, only of ``cfg.players`` if given, with at most
+    ``cfg.max_runs_per_track`` training runs per track (random subset drawn with ``cfg.seed``).
+    Test-track runs are never loaded, so they cannot leak into training or model selection.
 
     'tracks': runs of the train tracks / of the val tracks of the frozen split (smk.splits).
               With ``cfg.holdout_track`` (leave-one-track-out): validate on that track, train on
@@ -222,7 +223,7 @@ def _split_runs(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
         train_tracks = [t for t in pool if t != cfg.holdout_track]
         val_tracks = [cfg.holdout_track]
     if cfg.split == "tracks":
-        runs = load_runs(find_runs(tracks=train_tracks + val_tracks))
+        runs = load_runs(find_runs(tracks=train_tracks + val_tracks, players=cfg.players))
         train_runs, val_runs = split_by_track_lists(runs, train_tracks, val_tracks)
         if not train_runs or not val_runs:
             raise ValueError(f"need runs on both the train tracks {train_tracks} and the val tracks "
@@ -230,7 +231,7 @@ def _split_runs(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
         return train_runs, val_runs
     if cfg.split != "runs":
         raise ValueError(f"unknown split {cfg.split!r}, expected 'tracks' or 'runs'")
-    runs = load_runs(find_runs(tracks=train_tracks))
+    runs = load_runs(find_runs(tracks=train_tracks, players=cfg.players))
     if len(runs) < 2:
         raise ValueError("need at least 2 runs with frames and labels (make_labels.py + rerender.py)")
     if not cfg.val_runs:

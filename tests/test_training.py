@@ -239,10 +239,12 @@ def three_tracks(monkeypatch):
     import smk.training as training
     runs = [Run(f"run_{t}{i}", "p", t, np.zeros((4, 1, 1, 3), np.uint8), np.arange(4), np.ones(4, bool))
             for t in "ABCT" for i in range(1 + 2 * (t == "A"))]                 # 3 runs on A, 1 elsewhere
+    runs.append(Run("bot_A", "bot", "A", np.zeros((4, 1, 1, 3), np.uint8), np.arange(4), np.ones(4, bool)))
     parts = {"train": ["A", "B"], "val": ["C"], "test": ["T"]}
     monkeypatch.setattr(training.splits, "tracks", lambda part: list(parts[part]))
-    monkeypatch.setattr(training, "find_runs", lambda tracks: list(tracks))
-    monkeypatch.setattr(training, "load_runs", lambda tracks: [r for r in runs if r.track in tracks])
+    monkeypatch.setattr(training, "find_runs", lambda tracks, players=None: [(t, players) for t in tracks])
+    monkeypatch.setattr(training, "load_runs", lambda found: [r for r in runs for t, players in found
+                                                             if r.track == t and (not players or r.player in players)])
 
 
 def tracks_of(runs):
@@ -264,7 +266,7 @@ def test_load_split_holds_out_one_track(three_tracks):
 
 
 def test_load_split_caps_training_runs_only(three_tracks):
-    assert len(load_split(TrainConfig())[0]) == 4                             # A has 3 runs, B 1
+    assert len(load_split(TrainConfig(players=["p"]))[0]) == 4                # A has 3 runs, B 1
     train, val = load_split(TrainConfig(max_runs_per_track=1))
     assert len(train) == 2 and tracks_of(train) == ["A", "B"] and tracks_of(val) == ["C"]
     train, val = load_split(TrainConfig(max_runs_per_track=1, holdout_track="B"))
@@ -288,3 +290,10 @@ def test_fit_with_track_balancing(tmp_path):
     cfg = TrainConfig(epochs=1, batch_size=16, width=8, device="cpu", balance_tracks=True)
     val = fit(SmallCNN(width=8), runs[:2], runs[2:], cfg, tmp_path / "out", tmp_path / "ckpt")
     assert 0.0 <= val[MAIN_HEAD]["macro_f1"] <= 1.0
+
+
+def test_load_split_keeps_only_the_given_players(three_tracks):
+    train, _ = load_split(TrainConfig())
+    assert "bot" in {r.player for r in train}
+    train, val = load_split(TrainConfig(players=["p"]))
+    assert {r.player for r in train + val} == {"p"}
