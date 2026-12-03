@@ -1,0 +1,82 @@
+"""Bot driving logic (no emulator needed)."""
+import numpy as np
+import pytest
+
+from smk import bot
+from smk.bot import MISTAKES, LineFollower, MistakeMaker, bot_tracks, needs_recovery
+
+
+def labels(bearing_deg=0.0, wrong_way=False, road_margin=1.0):
+    return {"steer_to_line_8": np.deg2rad(bearing_deg), "wrong_way": wrong_way, "road_margin": road_margin}
+
+
+def test_line_follower_steers_towards_the_line():
+    follower = LineFollower()
+    assert follower.buttons(labels(30), 0) == ["B", "RIGHT"]
+    assert follower.buttons(labels(-30), 0) == ["B", "LEFT"]
+    assert follower.buttons(labels(2), 0) == ["B"]                            # within the dead band
+    hard = [follower.buttons(labels(170), f) for f in range(3)]               # wrong way: turn around
+    assert all("RIGHT" in b for b in hard) and sum("B" in b for b in hard) == 1   # slow while turning
+
+
+def test_recovery_when_off_road_or_wrong_way():
+    assert not needs_recovery(labels())
+    assert needs_recovery(labels(road_margin=-0.5)) and needs_recovery(labels(wrong_way=True))
+
+
+def run(maker, frames=6000, wrong_way=lambda f: False, driver=("B", "LEFT")):
+    return [maker.step(f, list(driver), wrong_way(f)) for f in range(frames)]
+
+
+def test_no_mistakes_when_disabled():
+    assert all(step == (None, 0) for step in run(MistakeMaker(np.random.default_rng(0), mean_gap_s=0)))
+
+
+@pytest.mark.parametrize("kind", MISTAKES)
+def test_mistakes_are_flagged_and_followed_by_recovery(kind):
+    maker = MistakeMaker(np.random.default_rng(1), mean_gap_s=2, kinds=(kind,), warmup_s=1)
+    steps = run(maker, wrong_way=lambda f: True)              # the U-turn "succeeds" at once
+    flags = np.array([flag for _, flag in steps])
+    assert flags[:60].sum() == 0                              # warm-up: no mistake in the first second
+    assert len(maker.log) >= 5 and {k for _, k in maker.log} == {kind}
+    assert all((buttons is None) == (flag == 0) for buttons, flag in steps)   # flagged = overridden
+    gaps = np.diff(np.flatnonzero(np.diff(flags) != 0))      # alternating mistake / recovery segments
+    assert gaps[1::2].min() >= 60                            # at least 1 s of unflagged recovery
+    first = next(b for b, flag in steps if flag)
+    if kind == "drift":
+        assert first[0] == "B" and first[1] in ("LEFT", "RIGHT")
+    if kind == "coast":
+        assert first == ["LEFT"]                              # the driver steers, no accelerator
+
+
+def test_uturn_turns_until_wrong_way_then_drives_on():
+    maker = MistakeMaker(np.random.default_rng(2), mean_gap_s=1, kinds=("uturn",), warmup_s=0)
+    first_mistake = maker.next_start
+    turned = first_mistake + 30                               # facing the wrong way 0.5 s later
+    steps = run(maker, frames=first_mistake + 400, wrong_way=lambda f: f >= turned)
+    turning = [b for b, _ in steps[first_mistake:turned]]
+    assert all(b[0] == "B" and b[1] == turning[0][1] for b in turning)       # hold one direction
+    assert steps[turned + 10][0] == ["B", "LEFT"]            # then the driver's buttons, still flagged
+    assert steps[turned + 10][1] == 1
+
+
+def test_mistakes_are_reproducible():
+    a = MistakeMaker(np.random.default_rng(5), mean_gap_s=3)
+    b = MistakeMaker(np.random.default_rng(5), mean_gap_s=3)
+    assert run(a) == run(b) and a.log == b.log
+
+
+def test_bot_tracks_keep_validation_and_test_human(monkeypatch, tmp_path):
+    parts = {"train": ["A", "B"], "val": ["V"], "test": ["T"]}
+    monkeypatch.setattr(bot.splits, "tracks", lambda part: list(parts[part]))
+    monkeypatch.setattr(bot.splits, "split_of",
+                        lambda t: next((p for p, ts in parts.items() if t in ts), None))
+    monkeypatch.setattr(bot, "REFERENCE_DIR", tmp_path)
+    (tmp_path / "A.npz").touch()
+    assert bot_tracks(["A"]) == ["A"]
+    with pytest.raises(ValueError, match="validation / test"):
+        bot_tracks(["A", "V"])
+    with pytest.raises(ValueError, match="reference"):
+        bot_tracks()                                          # B has no reference line
+    with pytest.raises(ValueError):
+        MistakeMaker(np.random.default_rng(0), kinds=("crash",))
