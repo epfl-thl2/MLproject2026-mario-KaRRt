@@ -12,7 +12,8 @@ human runs:
     python scripts/make_labels.py data/raw/bot
     python scripts/rerender.py data/raw/bot --stride 4
 
-Driving (smk/bot.py): Kenza's autopilot, a line follower that takes over whenever the kart is off
+Driving (smk/bot.py): Kenza's autopilot (with settings drawn per run, so runs differ even
+without mistakes), a line follower that takes over whenever the kart is off
 the road or going the wrong way, and random mistakes about every ``--mistakes-every`` seconds
 (drift to an edge, coast, U-turn and drive the wrong way), flagged like Tab. A run ends after
 ``--laps`` laps, after ``--max-seconds``, or when the kart stops making progress (then it is
@@ -35,6 +36,9 @@ from smk.reference import Reference
 PLAYER = "bot"
 PARTS = ("pre-race", "autopilot", "recovery", "mistake", "escape")
 CRUISING_SPEED = 300        # raw RAM speed: new mistakes only start above it (not while recovering)
+# Autopilot settings drawn per run (the grid make_reference.py searches), so that clean runs with
+# different seeds drive different lines instead of replaying the same deterministic lap.
+AUTOPILOT_VARIATION = dict(brake_distance=[14, 18, 24], brake_speed=[450, 550, 650], deadband_deg=[3, 5, 8])
 STUCK_SECONDS = 15          # no progress along the line for this long: give up the run
 START_SPEED = 0.5           # tiles/s: the race has started for the bot once the kart moves
 
@@ -47,6 +51,7 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
                  started=f"{dt.datetime.now():%Y%m%d-%H%M%S}-seed{seed}")
     rng = np.random.default_rng(seed)
     autopilot = follower = oracle = mistakes = None
+    settings = {}
     unsticker = Unsticker()
     race_start = best_progress_frame = None
     best_progress = -np.inf
@@ -68,7 +73,8 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
             continue
         if oracle is None:                                   # the track is loaded once racing
             phys = physics_map(env)
-            autopilot, follower = Autopilot(phys), LineFollower()
+            settings = {k: int(rng.choice(v)) for k, v in AUTOPILOT_VARIATION.items()}
+            autopilot, follower = Autopilot(phys, **settings), LineFollower()
             oracle = OracleLabeler(Reference.load(state.split(".")[0]), phys)
         labels = oracle.update(info)
         if race_start is None and labels["speed"] > START_SPEED:
@@ -100,7 +106,7 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
             break
     env.close()
     summary = {**ep.summary(), "stuck": stuck, "mistakes": len(mistakes.log) if mistakes else 0,
-               "escapes": unsticker.escapes,
+               "escapes": unsticker.escapes, "autopilot_settings": settings,
                **{f"{k}_frames": v for k, v in counts.items()},
                "trace": {k: np.array(v) for k, v in trace.items()},
                "mistake_log": np.array(mistakes.log if mistakes else [], dtype=object)}
