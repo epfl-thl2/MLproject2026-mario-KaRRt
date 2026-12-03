@@ -24,6 +24,20 @@ from smk.results import TRAIN_DIR, cross_validation, format_cross_validation, lo
 RESERVED = ("--holdout-track", "--seed", "--name", "--split", "--val-runs")
 
 
+def option_values(args: list[str], name: str) -> list[str] | None:
+    """Values given to a train.py option, e.g. ``--players rita kenza`` -> ["rita", "kenza"]."""
+    values = []
+    for i, arg in enumerate(args):
+        if arg.startswith(f"{name}="):
+            values.append(arg.split("=", 1)[1])
+        elif arg == name:
+            for value in args[i + 1:]:
+                if value.startswith("--"):
+                    break
+                values.append(value)
+    return values or None
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                 allow_abbrev=False)    # so a train.py option is never read as one of ours
@@ -36,7 +50,8 @@ def main() -> None:
         p.error(f"{reserved} are set by the cross-validation itself")
 
     pool = splits.tracks("train") + splits.tracks("val")
-    runs_per_track = Counter(f.track for f in find_runs(tracks=pool))
+    players = option_values(train_args, "--players")       # count only the runs train.py will load
+    runs_per_track = Counter(f.track for f in find_runs(tracks=pool, players=players))
     tracks = args.tracks or [t for t in pool if runs_per_track[t]]
     unknown = [t for t in tracks if t not in pool]
     if unknown:
@@ -46,17 +61,23 @@ def main() -> None:
     print(f"held-out tracks: {', '.join(f'{t} ({runs_per_track[t]} runs)' for t in tracks)}; "
           f"seeds {args.seeds}; train.py {' '.join(train_args)}")
 
-    names = []
+    names, failed = [], []
     for track in tracks:
         for seed in args.seeds:
             name = f"cv-{args.tag}-{track}-s{seed}"
-            names.append(name)
             if (TRAIN_DIR / name / "summary.json").exists():
                 print(f"{name}: done, reused")
+                names.append(name)
                 continue
-            print(f"\n=== {name} ({len(names)} / {len(tracks) * len(args.seeds)})")
-            subprocess.run([sys.executable, str(REPO / "scripts" / "train.py"), *train_args,
-                            "--holdout-track", track, "--seed", str(seed), "--name", name], check=True)
+            print(f"\n=== {name} ({len(names) + len(failed) + 1} / {len(tracks) * len(args.seeds)})")
+            result = subprocess.run([sys.executable, str(REPO / "scripts" / "train.py"), *train_args,
+                                     "--holdout-track", track, "--seed", str(seed), "--name", name])
+            # one failed fold must not end an overnight run: report it and go on with the others
+            (names if result.returncode == 0 else failed).append(name)
+    if failed:
+        print(f"\nWARNING: {len(failed)} run(s) failed and are left out of the summary: {failed}")
+    if not names:
+        raise SystemExit("no finished run to summarise")
 
     cv = cross_validation(load_results(names))
     table = format_cross_validation(cv)
