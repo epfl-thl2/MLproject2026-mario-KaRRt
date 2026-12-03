@@ -1,0 +1,128 @@
+"""Record training runs automatically: a scripted driver with deliberate mistakes (no human needed).
+
+    python scripts/autorecord.py --runs 5
+    python scripts/autorecord.py --tracks DonutPlains1 BowserCastle2 --runs 10 --laps 3 --seed 100
+    python scripts/autorecord.py --runs 3 --mistakes-every 0          # clean runs only
+
+For every track (default: every train track with a reference line; validation and test tracks
+are refused), drives ``--runs`` runs headless and faster than real time, and saves them exactly
+like scripts/record.py, under the player ``bot``: data/raw/bot/<Track>.TimeTrial/. Then, as for
+human runs:
+
+    python scripts/make_labels.py data/raw/bot
+    python scripts/rerender.py data/raw/bot --stride 4
+
+Driving (smk/bot.py): Kenza's autopilot, a line follower that takes over whenever the kart is off
+the road or going the wrong way, and random mistakes about every ``--mistakes-every`` seconds
+(drift to an edge, coast, U-turn and drive the wrong way), flagged like Tab. A run ends after
+``--laps`` laps, after ``--max-seconds``, or when the kart stops making progress (then it is
+discarded). Each run's seed is in its name, so a run can be reproduced.
+"""
+import argparse
+import datetime as dt
+import time
+
+import numpy as np
+
+from smk.autopilot import Autopilot
+from smk.bot import LineFollower, MistakeMaker, bot_tracks, needs_recovery
+from smk.env import GAME_MODE_RACE, make_env, physics_map
+from smk.oracle import OracleLabeler
+from smk.recording import Episode
+from smk.reference import Reference
+
+PLAYER = "bot"
+STUCK_SECONDS = 15          # no progress along the line for this long: give up the run
+START_SPEED = 0.5           # tiles/s: the race has started for the bot once the kart moves
+
+
+def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: float) -> tuple[Episode, dict]:
+    """One run. Returns the episode and a summary (laps, mistakes, frames driven by each part)."""
+    env = make_env(state=state)
+    obs, _ = env.reset()
+    ep = Episode(state=state, player=PLAYER, buttons=env.unwrapped.buttons,
+                 started=f"{dt.datetime.now():%Y%m%d-%H%M%S}-seed{seed}")
+    rng = np.random.default_rng(seed)
+    autopilot = follower = oracle = mistakes = None
+    race_start = best_progress_frame = None
+    best_progress = -np.inf
+    counts = {"autopilot": 0, "recovery": 0, "mistake": 0}
+    names = env.unwrapped.buttons
+    buttons, flag = [], 0           # chosen from the previous frame's RAM, stored with their frame
+    stuck = False
+    for frame in range(int(max_seconds * 60)):
+        action = np.zeros(len(names), dtype=np.uint8)
+        for name in buttons:
+            action[names.index(name)] = 1
+        obs, _, _, _, info = env.step(action)
+        ep.add(env, action, info, obs, flag)
+        buttons, flag = [], 0
+        if info["game_mode"] != GAME_MODE_RACE:
+            continue
+        if oracle is None:                                   # the track is loaded once racing
+            phys = physics_map(env)
+            autopilot, follower = Autopilot(phys), LineFollower()
+            oracle = OracleLabeler(Reference.load(state.split(".")[0]), phys)
+        labels = oracle.update(info)
+        if race_start is None and labels["speed"] > START_SPEED:
+            race_start = frame
+            mistakes = MistakeMaker(rng, mean_gap_s=mistakes_every)
+        ap_buttons = autopilot.buttons(info)
+        override, flag = (mistakes.step(frame - race_start, ap_buttons, labels["wrong_way"])
+                          if mistakes else (None, 0))
+        if override is not None:
+            buttons, part = override, "mistake"
+        elif needs_recovery(labels):
+            buttons, part = follower.buttons(labels, frame), "recovery"
+        else:
+            buttons, part = ap_buttons, "autopilot"
+        counts[part] += 1
+        if oracle.progress > best_progress + 1.0:
+            best_progress, best_progress_frame = oracle.progress, frame
+        elif best_progress_frame is not None and frame - best_progress_frame > STUCK_SECONDS * 60:
+            stuck = True
+            break
+        if info["lap_raw"] - 128 >= laps:
+            break
+    env.close()
+    summary = {**ep.summary(), "stuck": stuck, "mistakes": len(mistakes.log) if mistakes else 0,
+               **{f"{k}_frames": v for k, v in counts.items()}}
+    return ep, summary
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--tracks", nargs="+", help="train tracks (default: every train track with a reference)")
+    p.add_argument("--runs", type=int, default=5, help="runs per track")
+    p.add_argument("--laps", type=int, default=3, help="laps per run")
+    p.add_argument("--mistakes-every", type=float, default=6.0,
+                   help="mean seconds between deliberate mistakes (0 = clean runs)")
+    p.add_argument("--max-seconds", type=float, default=300, help="time limit per run (game time)")
+    p.add_argument("--seed", type=int, default=0, help="seed of the first run; run i uses seed + i")
+    args = p.parse_args()
+    try:
+        tracks = bot_tracks(args.tracks)
+    except ValueError as err:
+        p.error(str(err))
+
+    seed = args.seed
+    for track in tracks:
+        state = f"{track}.TimeTrial"
+        for _ in range(args.runs):
+            start = time.perf_counter()
+            ep, s = drive(state, seed, args.laps, args.max_seconds, args.mistakes_every)
+            took = time.perf_counter() - start
+            if s["stuck"] or s["laps_completed"] == 0:
+                print(f"{state} seed {seed}: discarded ({'stuck' if s['stuck'] else 'no lap'}, "
+                      f"{s['seconds']} s game time)")
+            else:
+                path = ep.save()
+                print(f"{state} seed {seed}: {path.name} | {s['laps_completed']} laps, {s['seconds']} s game "
+                      f"in {took:.0f} s | on road {s['on_road_fraction']:.0%} | {s['mistakes']} mistakes, "
+                      f"flagged {s['flagged_frames'] / max(s['frames'], 1):.0%}, "
+                      f"recovery {s['recovery_frames'] / max(s['race_frames'], 1):.0%}")
+            seed += 1
+
+
+if __name__ == "__main__":
+    main()
