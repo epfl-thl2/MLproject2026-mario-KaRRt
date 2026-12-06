@@ -4,7 +4,7 @@ import pytest
 
 from smk.autopilot import Autopilot
 from smk.env import GAME_DIR, action, make_env, physics_map
-from smk.labels import TURN_CLASSES, compute_labels, next_turn, turn_class
+from smk.labels import PROJ_SLACK, TURN_CLASSES, compute_labels, next_turn, project, turn_class
 from smk.recording import Episode, load
 from smk.reference import REFERENCE_DIR, Reference
 
@@ -86,6 +86,33 @@ def test_next_turn_wraps_around_start():
     assert dist[:3].tolist() == pytest.approx([43.0, 38.0, 20.0]) and direction[:3].tolist() == [1, 1, 1]
     # inside the right-hander, the next turn ahead is the left-hander starting at 95
     assert dist[3] == pytest.approx(45.0) and direction[3] == -1
+
+
+def _circle(radius=10.0, spacing=0.5):
+    n = int(2 * np.pi * radius / spacing)
+    a = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    xy = np.stack([radius * np.cos(a), radius * np.sin(a)], axis=1)
+    return Reference("circle", 0, xy, a * radius, a, 2 * np.pi * radius, np.zeros((0, 4)), "synthetic")
+
+
+def test_projection_does_not_snap_when_far_from_the_line():
+    # At the centre of a circular line every line point is (almost) equally close: a nearest-point
+    # match jumps around the loop although the kart barely moves (Bowser Castle's wide rooms).
+    ref = _circle()
+    rng = np.random.default_rng(0)
+    xy = rng.normal(0, 0.3, (200, 2))                     # the kart jitters around the centre
+    s, _ = project(ref, xy)
+    L = ref.length
+    ds = np.abs((np.diff(s) + L / 2) % L - L / 2)
+    steps = np.hypot(*np.diff(xy, axis=0).T)
+    assert (ds <= steps + PROJ_SLACK + 1e-9).all()
+
+
+def test_projection_relocates_after_a_respawn():
+    ref = _circle()
+    xy = np.array([[10.0, 0.0], [10.0, 0.1], [-10.0, 0.0], [-10.0, -0.1]])   # teleport across
+    s, _ = project(ref, xy)
+    assert s[2] == pytest.approx(np.pi * 10, abs=0.5)
 
 
 def test_frozen_split_is_disjoint_and_referenced():
