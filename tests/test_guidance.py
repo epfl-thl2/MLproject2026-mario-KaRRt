@@ -43,9 +43,25 @@ def test_wrong_way_interrupts_and_has_priority():
     assert said[0] == "LEFT_NOW" and "WRONG_WAY" in said
 
 
+@pytest.mark.parametrize("tones", [False, True])
+@pytest.mark.parametrize("turn", [frame(c32=LEFT), frame(warn=1.0, next_turn_dir=-1)])
+def test_wrong_way_suppresses_turns_even_before_warning(tones, turn):
+    backwards = dict(turn, wrong_way_p=1.0)
+    assert run_policy([backwards] * 30, tones=tones) == ["WRONG_WAY"]
+
+
 def test_off_road_uses_steer_side():
     said = run_policy([frame(margin=-3.0, steer_side=+1)] * 10)
     assert said and said[0] == "BACK_RIGHT"
+
+
+def test_reduced_cues_prioritize_sharp_turns_and_recovery():
+    slight_drift = frame(warn=1, next_turn_dir=-1, margin=0.8, steer_side=-1, steer_angle=-0.5)
+    assert run_policy([slight_drift] * 10, reduce_cues=True) == []
+    assert run_policy([frame(c32=LEFT)] * 10, reduce_cues=True) == ["LEFT_NOW"]
+    sharp = frame(warn=1, next_turn_dir=-1, next_turn_angle=-1.8)
+    assert run_policy([sharp] * 10, reduce_cues=True) == ["SHARP_LEFT_SOON"]
+    assert run_policy([frame(margin=-3, steer_side=1)] * 10, reduce_cues=True) == ["BACK_RIGHT"]
 
 
 def test_driver_reacts_only_after_speech_and_reaction():

@@ -16,6 +16,10 @@ The emulator targets 60 fps and the guidance policy runs every four frames (abou
 
 ## 2. Speech and latency
 
+- Live play uses fewer cues during gentle turns and small heading changes. It skips ordinary advance warnings and praise, while keeping immediate turn cues, sharp-turn warnings, and off-track recovery. On-road nudges are reserved for edge risk, and a nudge in the same direction as an upcoming turn is suppressed unless the kart is very close to the edge.
+- The live loop says “Go!” when the Time Trial countdown ends, announces the first four completed laps when speech is free, and says “Lap five complete. Finish!” at the end. Immediate guidance can interrupt a lap cue. The game’s **Retry** option resets lap tracking, guidance, and frame history at the next start.
+- After the finish, the live loop reads the final timer digits from the native game image, prints the result to the terminal, and announces it to the hundredth of a second. Speech synthesis for the time runs in the background while the emulator keeps rendering. If the digits are unreadable, the terminal reports that and the finish cue still plays.
+- Add `--tones` to use the [guidance layer’s stereo tones](07_guidance.md#7-stereo-tone-cues-dec-2) for immediate turns and steering corrections. Left cues play on the left and right cues play on the right. Start, finish, and advance warnings remain spoken. MP4 capture includes both audio channels.
 - The default engine is macOS `say`. The script prepares missing clips before opening the game and reuses them from `runs/speech-cache/` on later launches. If macOS generates a silent clip, the script falls back to invoking `say` asynchronously as each cue is issued.
 - To use Piper, install `piper-tts` into the project environment and download a voice. Keep its `.onnx` and `.onnx.json` files together. Pass `--piper-model /path/to/voice.onnx` to the live script. See the [Piper CLI instructions](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/CLI.md).
 - To check audio quickly, run `say "Left turn ahead"` in the terminal. Add `--mute` to the live script to test gameplay and policy timing without audio. Recovery tokens such as `BACK_LEFT` mean steer left while moving forward to get back toward the driving line.
@@ -43,7 +47,7 @@ Replace the example checkpoint and voice paths with your own. Drive a lap and pr
 
 | Area | Verified | Still to do |
 |---|---|---|
-| Live loop | Headless oracle run sustained 60 fps and dispatched guidance. All 10 guidance tests passed. | Playtest the timing on a full lap, add a one-time “Go!” at the end of the countdown, and tune cues that arrive too late. |
+| Live loop | Headless oracle run sustained 60 fps and dispatched guidance. All 10 guidance tests passed. | Playtest cue timing with real speech and headphones and tune cues that arrive too late. |
 | Speech | Cache reuse and silent-clip fallback checked. In one shell run, macOS took 609–630 ms per uncached clip and generated silent files. | Run Piper with a real voice, compare the spoken cues, and measure message-to-audible-onset latency. |
 | Demo | Verified MP4 video and audio with synthetic cues at live guidance events. | Run Rita’s actual checkpoint, verify the live predictions and inference latency, and record a complete lap with audible guidance. |
 | Training data | The recorder, start-state generator, and replay pipeline are in place. | Confirm which recordings are on the shared drive, finish any missing runs or reference laps, and evaluate the trained model on the frozen track split. |

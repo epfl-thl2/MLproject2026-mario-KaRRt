@@ -160,6 +160,7 @@ class GuidancePolicy:
     _soon_said_for: tuple = (0, -1e9)                   # (direction, time) of the pending SOON
     _pending_nice: bool = False
     log: list = field(default_factory=list)
+    reduce_cues: bool = False
 
     # ---- candidate messages from the current perception, most urgent first ------------------
     # Timing: "NOW" must reach the player ~1.3 s before the turn (speech + reaction), i.e. ~25
@@ -170,17 +171,24 @@ class GuidancePolicy:
         if p.wrong_way_p > 0.5:
             self._wrong_since = p.t if self._wrong_since is None else self._wrong_since
             if p.t - self._wrong_since >= WRONG_WAY_PERSIST:
-                out.append("WRONG_WAY")
-        else:
-            self._wrong_since = None
-        if p.wrong_way_p > 0.5:
-            pass        # facing backwards: the bearing to the line ahead is ~180 deg, its sign arbitrary
-        elif p.road_margin < 0 and p.steer_side:
-            out.append("BACK_RIGHT" if p.steer_side > 0 else "BACK_LEFT")
-        elif p.steer_side and (0 <= p.road_margin < EDGE_MARGIN or
-                               (p.moving and p.steer_angle is not None and abs(p.steer_angle) > CORRECT_ANGLE)):
-            out.append("NUDGE_RIGHT" if p.steer_side > 0 else "NUDGE_LEFT")
+                return ["WRONG_WAY"]
+            return []
+        self._wrong_since = None
         c32, c16 = getattr(p, f"turn_class_{self.now_horizon}"), p.turn_class_16
+        upcoming = p.next_turn_dir or (0 if c32 == STRAIGHT else
+                                       (1 if c32 in (RIGHT, SHARP_RIGHT) else -1))
+        drifting = p.moving and p.steer_angle is not None and abs(p.steer_angle) > CORRECT_ANGLE
+        near_edge = 0 <= p.road_margin < EDGE_MARGIN
+        if self.reduce_cues:
+            needs_nudge = p.moving and near_edge and (
+                p.road_margin < EDGE_MARGIN / 2 or (drifting and p.steer_side != upcoming)
+            )
+        else:
+            needs_nudge = near_edge or drifting
+        if p.road_margin < 0 and p.steer_side:
+            out.append("BACK_RIGHT" if p.steer_side > 0 else "BACK_LEFT")
+        elif p.steer_side and needs_nudge:
+            out.append("NUDGE_RIGHT" if p.steer_side > 0 else "NUDGE_LEFT")
         if not p.moving:
             pass
         elif c32 != STRAIGHT:
@@ -195,8 +203,10 @@ class GuidancePolicy:
         elif p.warning_p > 0.5:
             direction = p.next_turn_dir or (0 if c16 == STRAIGHT else (+1 if c16 in (RIGHT, SHARP_RIGHT) else -1))
             if direction:
-                sharp = abs(p.next_turn_angle) >= SHARP_NEXT_TURN
-                out.append(("SHARP_" if sharp else "") + ("RIGHT" if direction > 0 else "LEFT") + "_SOON")
+                sharp = (abs(p.next_turn_angle) >= SHARP_NEXT_TURN
+                         or (self.reduce_cues and c16 in (SHARP_LEFT, SHARP_RIGHT)))
+                if sharp or not self.reduce_cues:
+                    out.append(("SHARP_" if sharp else "") + ("RIGHT" if direction > 0 else "LEFT") + "_SOON")
         return sorted(out, key=lambda n: TOKENS[n].priority)
 
     def _allowed(self, name, t):
@@ -233,7 +243,7 @@ class GuidancePolicy:
             if busy and tok.priority >= self.speaking.token.priority:
                 continue                                  # wait; only more urgent interrupts
             return self._say(tok, p.t)
-        if not busy and self.enable_fun and self._pending_nice:
+        if not busy and p.wrong_way_p <= 0.5 and self.enable_fun and self._pending_nice:
             self._pending_nice = False
             if p.t - self._last_said.get("NICE", -1e9) >= COOLDOWN["NICE"]:
                 return self._say(TOKENS["NICE"], p.t)
