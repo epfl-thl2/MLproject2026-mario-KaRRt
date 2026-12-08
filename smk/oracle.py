@@ -10,8 +10,8 @@ from collections import deque
 import numpy as np
 
 from smk.guidance import Perception
-from smk.labels import (HORIZONS, MAX_TIME, SPEED_SMOOTH, WARN_WINDOW, bearing_to_line, next_turn,
-                        project_point, turn_class)
+from smk.labels import (HORIZONS, MAX_TIME, PROJ_TELEPORT, SPEED_SMOOTH, WARN_WINDOW, bearing_to_line,
+                        next_turn, project_point, turn_class)
 from smk.track import POS_PER_TILE, heading_from_direction, sample, signed_road_margin_map, wrap_angle
 
 
@@ -32,7 +32,7 @@ class OracleLabeler:
         step = 0.0
         if self.prev_xy is not None:
             step = float(np.hypot(*(xy - self.prev_xy)))
-            self.steps.append(step if step <= 2 else 0.0)  # ignore respawn jumps
+            self.steps.append(step if step <= PROJ_TELEPORT else 0.0)  # ignore respawn jumps
         self.prev_xy = xy
         ref = self.ref
         self.prev_idx = k = project_point(ref, xy, self.prev_idx, step)
