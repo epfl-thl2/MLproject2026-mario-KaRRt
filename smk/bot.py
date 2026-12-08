@@ -28,13 +28,12 @@ from __future__ import annotations
 import hashlib
 import itertools
 from dataclasses import dataclass
-from pathlib import Path
 
 import numpy as np
 
 from smk import splits
+from smk.reference import REFERENCE_DIR
 
-REFERENCE_DIR = Path(__file__).resolve().parents[1] / "references"
 MISTAKES = ("drift", "coast", "uturn")
 # Autopilot settings varied between runs (the grid make_reference.py searches), so that clean runs
 # drive different lines instead of replaying the same deterministic lap.
