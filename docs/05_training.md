@@ -1,17 +1,18 @@
 # Training and baselines
 
-*Code: `smk/models.py`, `smk/training.py`, `scripts/train.py`. Tests: `tests/test_training.py` (synthetic runs).*
+*Code: `smk/models.py`, `smk/training.py`, `smk/augment.py`, `smk/inference.py`, `scripts/train.py`, `scripts/export_model.py`, `scripts/evaluate_camera.py`. Tests: `tests/test_training.py`, `tests/test_augment.py`, `tests/test_inference.py` (synthetic runs, random weights).*
 
 Implements the first baselines of §3 Q4–Q5 of the [technical assessment](01_technical_assessment.md) on the samples of [04_dataset.md](04_dataset.md).
 
 ```bash
-VAL=(20261124-153813 20261124-164733 20261124-183442)
-.venv/bin/python scripts/train.py --model constant --val-runs "${VAL[@]}"
-.venv/bin/python scripts/train.py --model cnn --n-stack 1 --val-runs "${VAL[@]}"
-.venv/bin/python scripts/train.py --model cnn --n-stack 4 --val-runs "${VAL[@]}"
+.venv/bin/python scripts/train.py --model constant
+.venv/bin/python scripts/train.py --model cnn --n-stack 1
+.venv/bin/python scripts/train.py --model cnn --n-stack 4
+.venv/bin/python scripts/train.py --model gru --n-stack 8
+.venv/bin/python scripts/train.py --model pretrained --encoder resnet18
 ```
 
-These train M0, M1 and M2. Use the array form `VAL=(...)` with `"${VAL[@]}"`: it works in both zsh (the macOS default shell) and bash, whereas zsh does not split a plain string variable into separate names.
+These train M0 to M4 on the train tracks of the frozen split (`configs/splits.json`) and validate on its val tracks; see §3.
 
 ## 1. Models
 
@@ -20,8 +21,12 @@ These train M0, M1 and M2. Use the array form `VAL=(...)` with `"${VAL[@]}"`: it
 | **M0** `ConstantBaseline` | none | Training majority class (class heads), majority value (binary heads), mean (regression heads). The floor every model must beat. |
 | **M1** `SmallCNN(n_stack=1)` | 1 frame, 3 × 56 × 128 | 4 stride-2 conv blocks (5×5 then 3×3, 32-64-128-128 channels, BatchNorm, ReLU) → global average pooling → dropout → heads. ~0.25 M parameters. |
 | **M2** `SmallCNN(n_stack=4)` | 4 frames, 12 × 56 × 128 | Same network; only the first layer differs. Consecutive 15 Hz frames show motion (speed, rotation, drift). |
+| **M3** `RecurrentCNN(n_stack=8)` | 8 frames (0.5 s) | The M1 encoder applied to each frame separately (shared weights), a GRU (hidden 128) over the 8 feature vectors, its last state → heads. Unlike M2, which mixes the frames in its first layer, it can use a longer history. |
+| **M4** `PretrainedEncoder` | 1 frame (or more), upsampled to 112 × 256 | Frozen ImageNet encoder (`--encoder resnet18` or `mobilenet_v3_small`, torchvision weights, BatchNorm kept in eval mode), ImageNet normalisation. The last feature map keeps its spatial layout (no global pooling, so the heads see *where* the road is): a trained 1×1 conv reduces it to 32 channels on a 4 × 8 grid → MLP (128) → heads. Only these layers train, which suits a small dataset. The weights are downloaded once by torchvision. |
 
-M3 (CNN → GRU) and M4 (frozen pretrained encoder) follow the same multi-head interface.
+All models share the multi-head interface and are built from the training config by `smk.models.build_model`.
+
+**Camera augmentation** (`--camera-p p`, default 0): with probability p, a training sample gets a random subset of perspective warp (screen filmed off-axis), Gaussian blur, moiré pattern, glare blob and colour/exposure changes with sensor noise (`smk/augment.py`), with the same parameters for every frame of a stack. `scripts/evaluate_camera.py <run> ...` scores trained models on the clean and on the degraded validation frames, to compare a model trained with and without it.
 
 ## 2. Heads and losses
 
@@ -44,17 +49,24 @@ Each loss uses only the non-masked samples of the batch (`IGNORE` / NaN from the
 
 AdamW (lr 1e-3, weight decay 1e-4), cosine learning-rate schedule, 15 epochs, batch 128, mirror augmentation p = 0.5, seed 0. After every epoch the model is evaluated on the validation runs; the epoch with the best `turn_class_16` macro-F1 is kept. Device: Apple GPU (`mps`) when available, else CUDA, else CPU. All settings are command-line options (`--help`) and saved with each run.
 
-**Validation runs.** Pass them explicitly (`--val-runs`). Current temporary set: 2 clean runs + 1 wrong-way run (the other wrong-way run stays in training). Recovery and pipe-bump runs exist only once each and stay in training until a second run of each is recorded.
+**Validation.** Two modes (`--split`, saved with each run):
+
+- `tracks` (default): train on every run of the train tracks, validate on every run of the val tracks (`smk/splits.py`). This measures generalisation to an unseen track, the main claim of the report. Runs on the test tracks are never loaded, and tracks outside the split (recorded only to build references) are not used.
+- `runs`: validate on chosen runs of the train tracks (`--val-runs`, the array form `VAL=(...)` with `"${VAL[@]}"` works in both zsh and bash). This was the single-track setup on Mario Circuit 1 (2 clean runs + 1 wrong-way run) and stays useful to compare against the held-out-track score.
+
+```bash
+VAL=(20261124-153813 20261124-164733 20261124-183442)
+.venv/bin/python scripts/train.py --model cnn --n-stack 4 --split runs --val-runs "${VAL[@]}"
+```
 
 ## 4. Seeds and comparison
 
 A single training run is noisy (validation macro-F1 can swing by several points between epochs and seeds). To compare models, train each configuration with several seeds and report mean ± standard deviation:
 
 ```bash
-VAL=(20261124-153813 20261124-164733 20261124-183442)
 for seed in 0 1 2; do
-  .venv/bin/python scripts/train.py --model cnn --n-stack 1 --seed $seed --val-runs "${VAL[@]}"
-  .venv/bin/python scripts/train.py --model cnn --n-stack 4 --seed $seed --val-runs "${VAL[@]}"
+  .venv/bin/python scripts/train.py --model cnn --n-stack 1 --seed $seed
+  .venv/bin/python scripts/train.py --model cnn --n-stack 4 --seed $seed
 done
 .venv/bin/python scripts/compare_runs.py --out runs/compare.md
 ```
@@ -80,12 +92,48 @@ runs/train/<name>/      config.json, metrics.jsonl (one line per epoch), summary
 checkpoints/<name>/     best.pt  {"model": state_dict, "config": ..., "epoch": ...}
 ```
 
-Default name: `<model>-s<n_stack>-<timestamp>`, e.g. `cnn-s4-20261125-143000`.
+Default name: `<model>-s<n_stack>[-cam]-<timestamp>`, e.g. `cnn-s4-20261125-143000` (`<model>` is the encoder name for M4, `-cam` marks camera augmentation).
 
-## 7. Limitations
+## 7. Export for the live loop
 
-- One track only: results measure generalisation to new *runs* of Mario Circuit 1, not to new tracks.
-- The best epoch is selected on the validation runs and reported on the same runs, which is slightly optimistic; final results need a separate test set (held-out tracks).
-- The results above use the first label version, where the turn thresholds were the same at every horizon (15° / 60°), so `sharp_left` / `sharp_right` never occurred at 8 tiles on Mario Circuit 1. Since the team decision of Nov 26 the thresholds scale with the horizon (7.5° / 30° at 8 tiles, 15° / 60° at 16, 30° / 120° at 32; see [03_labels.md](03_labels.md)): regenerate the labels (`make_labels.py`) before training again; results with the two label versions are not comparable. Classes absent from a validation set still show `n/a` and are left out of macro-F1.
+```bash
+.venv/bin/python scripts/export_model.py --best
+```
+
+`--best` picks the run with the best validation `turn_class_16` macro-F1 on the track split (M0 and cross-validation runs excluded); a run name can be given instead. It writes `checkpoints/<run>/model.pt` (weights, training config, head layout, validation metrics) and `checkpoints/<run>/latency.json` (median and 95th percentile time per prediction on each available device; the budget at 15 Hz is 67 ms). In the live loop:
+
+```python
+from smk.inference import Predictor
+predictor = Predictor("checkpoints/<run>/model.pt")
+perception = predictor.perception(obs, t)     # every 4th emulator frame (15 Hz), obs = full screen
+message = policy.step(perception)             # smk.guidance.GuidancePolicy
+```
+
+`Predictor` rebuilds the model from the heads and pooling factor stored in the file, not from the current code, so files exported before a head is added still load. It keeps the frame history and applies the training preprocessing (top half of the screen, HUD blacked out, average pooling by the stored factor, 2× by default). `perception()` fills the turn classes, warning and wrong-way probabilities and road margin, and `steer_angle` / `steer_side` once the model has a `steer_to_line_8` head; `moving` comes from the caller, and the fields the model does not predict (`next_turn_*`, and the steering fields until that head exists) keep their defaults. Call `reset()` at the start of a race.
+
+## 8. Results
+
+Current labels, one seed, best epoch on the validation set.
+
+**Track split**: validated on Ghost Valley 2 (3 runs), a track never seen in training. Trained on one player's runs only (the team's runs on the Drive were not included yet): 36 runs on 5 of the 7 training tracks (Mario Circuit 1, Donut Plains 1, Ghost Valley 1, Choco Island 1, Bowser Castle 2), 23 of them on Mario Circuit 1. Bowser Castle 1 and 3 had no runs yet.
+
+| Model | Epochs | F1@16 | F1@32 | Warning F1 | Angle MAE@16 |
+|---|---|---|---|---|---|
+| M0 constant | – | 0.13 | 0.07 | 0.00 | 35.3° |
+| M1 SmallCNN, 1 frame | 15 | 0.40 | 0.39 | 0.46 | 29.6° |
+| M2 SmallCNN, 4 frames | 15 | 0.38 | 0.38 | 0.46 | 28.2° |
+| M3 RecurrentCNN, 8 frames | 8 | 0.38 | 0.39 | 0.36 | 29.0° |
+| M4 frozen ResNet-18, 1 frame | 15 | 0.39 | 0.37 | 0.48 | 27.2° |
+
+**Seen-track control**: M2 with `--split runs`, validated on 3 held-out runs of Mario Circuit 1, a track that is also in training: F1@16 0.78, F1@32 0.83, warning F1 0.80, angle MAE@16 12.8°.
+
+Reading: the models learn the task on a track they have seen but transfer poorly to a new one (0.78 → 0.40). With 5 training tracks, one player and most runs on a single track, the gap comes from the lack of variety in the data rather than from the architecture; the next step is to retrain on all the team's runs. On the new track the four image models are within noise of each other (one seed: differences of about 0.02 are not meaningful): more frames (M2, M3) or a pretrained encoder (M4) do not help yet. M4 has the lowest angle error but also the lowest steering accuracy (`act_steer` 0.59, against 0.73 for M1). M3 was trained for 8 epochs instead of 15 because it is slower; with the cosine schedule this changes the whole learning-rate curve, not only the stopping point, so its row is not a like-for-like comparison.
+
+## 9. Limitations
+
+- The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; the final numbers come from the test tracks, evaluated once at the end.
+- One validation track (Ghost Valley 2), recorded by one player with clean runs only so far: few wrong-way frames, so the `wrong_way` scores are not meaningful until the planned messy runs are recorded.
+- Label version: the results above use the current labels (thresholds scaled with the horizon, see [03_labels.md](03_labels.md)). The earlier single-track numbers (macro-F1 ≈ 0.81 on Mario Circuit 1) used the first version, with the same 15° / 60° thresholds at every horizon, and are not comparable. The labels will be regenerated (`make_labels.py`) once the line-match fix (#14) is merged, and the table above updated. Classes absent from a validation set show `n/a` and are left out of macro-F1.
+- M4 receives the 2×-pooled frames upsampled back to 112 × 256, so the ResNet sees an interpolated image rather than the real pixels. Loading the frames at full resolution (`factor=1`, `upsample=1`) would fix this but keeps 4× more pixels in memory (all frames are loaded at once), so it is left for later.
 - Loss weights, width and epochs are first choices, not tuned.
 - GPU kernels (mps / cuda) are not bit-for-bit deterministic; small run-to-run differences are expected.

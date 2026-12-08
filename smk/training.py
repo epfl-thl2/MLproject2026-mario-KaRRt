@@ -21,7 +21,9 @@ from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
 
-from smk.dataset import IGNORE, REPO, SMKDataset, class_weights
+from smk import splits
+from smk.dataset import (IGNORE, REPO, Run, SMKDataset, class_weights, find_runs, load_runs, split_by_run,
+                         split_by_track_lists)
 from smk.models import HEADS, MAIN_HEAD, Head
 
 log = logging.getLogger(__name__)
@@ -170,18 +172,48 @@ def evaluate(model: nn.Module, loader: DataLoader, device: torch.device, heads=H
 
 @dataclass
 class TrainConfig:
-    model: str = "cnn"                  # "cnn" (M1 / M2 via n_stack) or "constant" (M0)
+    model: str = "cnn"                  # "constant" (M0), "cnn" (M1 / M2 via n_stack), "gru" (M3),
+                                        # "pretrained" (M4), see smk.models.build_model
     n_stack: int = 1
-    width: int = 32
+    width: int = 32                     # cnn / gru: channels of the first conv layer
     dropout: float = 0.2
+    hidden: int = 128                   # gru: hidden state size; pretrained: MLP size
+    encoder: str = "resnet18"           # pretrained: "resnet18" or "mobilenet_v3_small"
     epochs: int = 15
     batch_size: int = 128
     lr: float = 1e-3
     weight_decay: float = 1e-4
     mirror_p: float = 0.5
+    camera_p: float = 0.0               # probability of the synthetic camera degradation (smk.augment)
     seed: int = 0
     device: str = "auto"
+    split: str = "tracks"               # "tracks" (frozen split, configs/splits.json) or "runs"
     val_runs: list[str] = field(default_factory=list)
+
+
+def load_split(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
+    """(train, val) runs for ``cfg.split``. Test-track runs are never loaded, so they cannot leak
+    into training or model selection.
+
+    'tracks': runs of the train tracks / of the val tracks of the frozen split (smk.splits).
+    'runs':   runs of the train tracks, validation = ``cfg.val_runs`` (random if empty).
+    """
+    train_tracks, val_tracks = splits.tracks("train"), splits.tracks("val")
+    if cfg.split == "tracks":
+        runs = load_runs(find_runs(tracks=train_tracks + val_tracks))
+        train_runs, val_runs = split_by_track_lists(runs, train_tracks, val_tracks)
+        if not train_runs or not val_runs:
+            raise ValueError(f"need runs on both the train tracks {train_tracks} and the val tracks "
+                             f"{val_tracks} (with frames and labels: make_labels.py + rerender.py)")
+        return train_runs, val_runs
+    if cfg.split != "runs":
+        raise ValueError(f"unknown split {cfg.split!r}, expected 'tracks' or 'runs'")
+    runs = load_runs(find_runs(tracks=train_tracks))
+    if len(runs) < 2:
+        raise ValueError("need at least 2 runs with frames and labels (make_labels.py + rerender.py)")
+    if not cfg.val_runs:
+        log.warning("no --val-runs given: random validation split (may contain no hard scenarios)")
+    return split_by_run(runs, seed=cfg.seed, val_names=cfg.val_runs or None)
 
 
 def positive_weight(train_runs, key: str, cap: float = MAX_POS_WEIGHT) -> float:
@@ -239,8 +271,8 @@ def fit(model: nn.Module, train_runs, val_runs, cfg: TrainConfig, out_dir: Path,
     model.to(device)
     (out_dir / "config.json").write_text(json.dumps({**asdict(cfg), "code": code_version()}, indent=2))
 
-    train_loader = DataLoader(SMKDataset(train_runs, cfg.n_stack, cfg.mirror_p), batch_size=cfg.batch_size,
-                              shuffle=True, drop_last=True)
+    train_loader = DataLoader(SMKDataset(train_runs, cfg.n_stack, cfg.mirror_p, cfg.camera_p),
+                              batch_size=cfg.batch_size, shuffle=True, drop_last=True)
     val_loader = DataLoader(SMKDataset(val_runs, cfg.n_stack, mirror_p=0.0), batch_size=4 * cfg.batch_size)
     balancing = make_balancing(train_runs, heads, mirror=cfg.mirror_p > 0, device=device)
     log.info("loss balancing: %s",

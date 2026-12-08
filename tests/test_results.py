@@ -6,10 +6,10 @@ import pytest
 from smk.results import compare, format_table, load_results
 
 
-def write_run(train_dir, name, seed, f1, model="cnn", n_stack=1):
+def write_run(train_dir, name, seed, f1, model="cnn", n_stack=1, **extra):
     run = train_dir / name
     run.mkdir(parents=True)
-    config = {"model": model, "n_stack": n_stack, "seed": seed, "device": "auto", "val_runs": ["v1"]}
+    config = {"model": model, "n_stack": n_stack, "seed": seed, "device": "auto", "val_runs": ["v1"], **extra}
     val = {f"turn_class_{d}": {"macro_f1": f1, "accuracy": 0.5} for d in (8, 16, 32)}
     val |= {"turn_warning": {"f1": 0.5}, "turn_ahead_16": {"mae_deg": 10.0},
             "wrong_way": {"f1": 0.1}, "act_steer": {"accuracy": 0.7}}
@@ -48,3 +48,9 @@ def test_runs_from_different_code_are_not_averaged(tmp_path):
         path.write_text(json.dumps(config))
     rows = compare(load_results(train_dir=tmp_path))
     assert [r["label"] for r in rows] == ["cnn-s1 @aaaaaaa", "cnn-s1 @bbbbbbb+dirty"]
+
+
+def test_labels_name_the_encoder_and_camera_augmentation(tmp_path):
+    write_run(tmp_path, "a", 0, 0.7, model="pretrained", encoder="resnet18")
+    write_run(tmp_path, "b", 0, 0.7, model="gru", n_stack=8, camera_p=0.5)
+    assert sorted(r["label"] for r in compare(load_results(train_dir=tmp_path))) == ["gru-s8-cam", "resnet18-s1"]

@@ -276,6 +276,17 @@ def split_by_track(runs: list[Run], test_tracks) -> tuple[list[Run], list[Run]]:
     return [r for r in runs if r.track not in test_tracks], [r for r in runs if r.track in test_tracks]
 
 
+def split_by_track_lists(runs: list[Run], train_tracks, val_tracks) -> tuple[list[Run], list[Run]]:
+    """(train, val) runs of the given tracks, e.g. the frozen split of ``smk.splits``.
+
+    Runs on any other track (test tracks, tracks outside the split) are left out of both lists.
+    """
+    train_tracks, val_tracks = set(train_tracks), set(val_tracks)
+    if train_tracks & val_tracks:
+        raise ValueError(f"tracks in both train and val: {sorted(train_tracks & val_tracks)}")
+    return [r for r in runs if r.track in train_tracks], [r for r in runs if r.track in val_tracks]
+
+
 # --------------------------------------------------------------------------- statistics
 
 def class_counts(runs: list[Run], key: str = "turn_class_16", mirror: bool = False) -> np.ndarray:
@@ -340,15 +351,17 @@ class SMKDataset(Dataset):
 
     Item ``k`` is ``(x, y)``: ``x`` a float tensor (n_stack * 3, H, W) in [0, 1] (oldest frame
     first, consecutive frames of the same run, the first frame repeated at the run start) and
-    ``y`` a dict of 0-d tensors named as in ``Run.targets``.
+    ``y`` a dict of 0-d tensors named as in ``Run.targets``. ``mirror_p``: probability of a
+    left-right flip (targets adapted); ``camera_p``: probability of the synthetic camera
+    degradation of ``smk.augment`` (training only).
     """
 
-    def __init__(self, runs: list[Run], n_stack: int = 1, mirror_p: float = 0.0):
+    def __init__(self, runs: list[Run], n_stack: int = 1, mirror_p: float = 0.0, camera_p: float = 0.0):
         if torch is None:
             raise ImportError("SMKDataset needs PyTorch (see requirements.txt)")
-        if n_stack < 1 or not 0.0 <= mirror_p <= 1.0:
-            raise ValueError("n_stack must be >= 1 and mirror_p in [0, 1]")
-        self.runs, self.n_stack, self.mirror_p = runs, n_stack, mirror_p
+        if n_stack < 1 or not 0.0 <= mirror_p <= 1.0 or not 0.0 <= camera_p <= 1.0:
+            raise ValueError("n_stack must be >= 1, mirror_p and camera_p in [0, 1]")
+        self.runs, self.n_stack, self.mirror_p, self.camera_p = runs, n_stack, mirror_p, camera_p
         self.index = np.array([(ri, i) for ri, run in enumerate(runs) for i in np.flatnonzero(run.valid)],
                               dtype=np.int64).reshape(-1, 2)
 
@@ -363,6 +376,9 @@ class SMKDataset(Dataset):
         # torch RNG (not numpy) so DataLoader workers draw independent flips
         if self.mirror_p > 0 and torch.rand(()) < self.mirror_p:
             frames, y = mirror_sample(frames, y)
-        x = torch.from_numpy(np.ascontiguousarray(frames)).permute(0, 3, 1, 2)
-        x = x.reshape(-1, *x.shape[2:]).float().div_(255.0)
+        x = torch.from_numpy(np.ascontiguousarray(frames)).permute(0, 3, 1, 2).float().div_(255.0)
+        if self.camera_p > 0 and torch.rand(()) < self.camera_p:
+            from smk.augment import camera_degrade     # needs torchvision, only when used
+            x = camera_degrade(x)
+        x = x.reshape(-1, *x.shape[2:])
         return x, {name: torch.as_tensor(v) for name, v in y.items()}
