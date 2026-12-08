@@ -43,6 +43,7 @@ HEADS: tuple[Head, ...] = (
     Head("turn_warning", "binary"),
     Head("wrong_way", "binary", weight=0.5, balanced=True),      # ~3 % positives in training
     Head("road_margin", "regression", weight=0.2),
+    Head("steer_to_line_8", "regression"),      # bearing to the line 8 tiles ahead: guidance NUDGE / BACK
     Head("act_steer", "class", len(STEER_CLASSES), weight=0.2, balanced=True),
 )
 MAIN_HEAD = "turn_class_16"        # headline metric and model selection

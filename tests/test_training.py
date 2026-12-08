@@ -12,7 +12,7 @@ from smk.models import (HEADS, MAIN_HEAD, ConstantBaseline, Head, PretrainedEnco
                         SmallCNN, build_model, count_parameters)
 from smk.training import (MAX_POS_WEIGHT, TrainConfig, binary_metrics, class_metrics, evaluate,  # noqa: E402
                           fit, load_split, make_balancing, masked_loss, positive_weight, seed_everything,
-                          total_loss, track_balanced_sampler)
+                          side_accuracy, total_loss, track_balanced_sampler)
 
 H, W = 16, 32
 
@@ -32,6 +32,7 @@ def make_runs(n_runs=3, n=64, seed=0):
         targets["turn_warning"] = (cls > 0).astype(np.float32)
         targets["wrong_way"] = np.zeros(n, np.float32)
         targets["road_margin"] = np.ones(n, np.float32)
+        targets["steer_to_line_8"] = (cls - 2).astype(np.float32) * 0.2
         targets["act_steer"] = np.where(cls == 1, 0, np.where(cls == 2, 2, 1)).astype(np.int64)
         runs.append(Run(f"run{k}", "p", "A", frames, np.arange(n), np.ones(n, bool), targets))
     return runs
@@ -220,8 +221,9 @@ def test_small_cnn_learns_a_readable_label():
             opt.zero_grad()
             loss.backward()
             opt.step()
-    acc = evaluate(model, loader, torch.device("cpu"))[MAIN_HEAD]["accuracy"]
-    assert acc > 0.9
+    metrics = evaluate(model, loader, torch.device("cpu"))
+    assert metrics[MAIN_HEAD]["accuracy"] > 0.9
+    assert {"mae", "mae_deg", "side_acc"} <= set(metrics["steer_to_line_8"])
 
 
 def test_fit_writes_outputs(tmp_path):
@@ -345,3 +347,10 @@ def test_load_checkpoint_rebuilds_the_saved_heads(tmp_path):
     del old["heads"]                                                       # format saved before Dec 8
     torch.save(old, tmp_path / "old.pt")
     assert [h.name for h in load_checkpoint(tmp_path / "old.pt")[2]] == [h.name for h in heads]
+
+
+def test_side_accuracy_ignores_bearings_inside_the_deadband():
+    true = np.deg2rad([-30.0, -10.0, 2.0, 20.0, 40.0])
+    pred = np.deg2rad([-25.0, 5.0, -3.0, 10.0, -1.0])
+    assert side_accuracy(pred, true) == pytest.approx(2 / 4)                 # the 2 deg frame is not counted
+    assert np.isnan(side_accuracy(pred[:1], np.zeros(1)))

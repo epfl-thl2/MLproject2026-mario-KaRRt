@@ -28,6 +28,8 @@ from smk.models import HEADS, MAIN_HEAD, Head, build_model, head_layout, heads_f
 
 log = logging.getLogger(__name__)
 
+ANGLE_HEADS = ("turn_ahead", "steer_to_line")   # regression heads in radians: MAE also in degrees
+SIDE_DEADBAND = np.deg2rad(5)   # steer_to_line side accuracy: only frames where the line is clearly to one side
 MAX_POS_WEIGHT = 20.0     # cap on the binary positive weight, so very rare targets do not dominate
 
 
@@ -148,6 +150,13 @@ def predict(model: nn.Module, loader: DataLoader, device: torch.device, heads=HE
             {k: torch.cat(v).numpy() for k, v in trues.items()})
 
 
+
+def side_accuracy(pred: np.ndarray, true: np.ndarray, deadband: float = SIDE_DEADBAND) -> float:
+    """Share of frames where the predicted bearing has the true sign (steer left vs right), over the
+    frames where the line is more than ``deadband`` to one side: what the guidance's ``steer_side`` uses."""
+    clear = np.abs(true) > deadband
+    return float(np.mean(np.sign(pred[clear]) == np.sign(true[clear]))) if clear.any() else float("nan")
+
 def evaluate(model: nn.Module, loader: DataLoader, device: torch.device, heads=HEADS) -> dict:
     """Validation metrics for every head (masked targets excluded)."""
     preds, trues = predict(model, loader, device, heads)
@@ -163,8 +172,11 @@ def evaluate(model: nn.Module, loader: DataLoader, device: torch.device, heads=H
         else:
             keep = ~np.isnan(t)
             mae = float(np.mean(np.abs(p[keep] - t[keep]))) if keep.any() else float("nan")
-            unit_is_angle = h.name.startswith("turn_ahead")
-            metrics[h.name] = {"mae": mae, **({"mae_deg": float(np.degrees(mae))} if unit_is_angle else {})}
+            metrics[h.name] = {"mae": mae}
+            if h.name.startswith(ANGLE_HEADS):
+                metrics[h.name]["mae_deg"] = float(np.degrees(mae))
+            if h.name.startswith("steer_to_line"):
+                metrics[h.name]["side_acc"] = side_accuracy(p[keep], t[keep])
     return metrics
 
 
