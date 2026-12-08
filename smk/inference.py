@@ -7,8 +7,9 @@
         message = policy.step(perception)                         # smk.guidance.GuidancePolicy
 
 The predictor keeps the last ``n_stack`` frames itself and applies exactly the training
-preprocessing: top half of the screen (as rerender.py), HUD rows blacked out, 2x average pooling
-(as smk.dataset.load_run). Call ``reset()`` when a new race starts.
+preprocessing: top half of the screen (as rerender.py), HUD rows blacked out, average pooling by
+the factor stored in the file (2x by default, as smk.dataset.load_run). Call ``reset()`` when a
+new race starts.
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ import torch
 
 from smk.dataset import DEFAULT_FACTOR, black_out_hud, downsample
 from smk.guidance import Perception
-from smk.models import HEADS, build_model
+from smk.models import HEADS, Head, build_model
 from smk.training import TrainConfig, pick_device
 
 SCREEN_TOP = 112             # rows kept from the 224-row screen (rerender.py crop_top)
@@ -35,15 +36,19 @@ def preprocess(obs: np.ndarray, factor: int = DEFAULT_FACTOR) -> np.ndarray:
     return downsample(black_out_hud(top[None]), factor)[0]
 
 
-def export(checkpoint: Path, out: Path, metrics: dict | None = None) -> Path:
-    """Write a self-contained model file: weights + training config + head layout + metrics."""
+def export(checkpoint: Path, out: Path, metrics: dict | None = None, heads=HEADS,
+           factor: int = DEFAULT_FACTOR) -> Path:
+    """Write a self-contained model file: weights + training config + head layout + metrics.
+
+    ``heads`` and ``factor`` must be the ones the model was trained with; the Predictor rebuilds
+    the model and its preprocessing from the file, not from the current code."""
     ckpt = torch.load(checkpoint, map_location="cpu", weights_only=True)
     cfg = TrainConfig(**ckpt["config"])
     if cfg.model == "constant":
         raise ValueError("the constant baseline (M0) is a reference, not a model to deploy")
     torch.save({"format": FORMAT, "config": ckpt["config"], "model": ckpt["model"], "epoch": ckpt["epoch"],
-                "heads": [(h.name, h.kind, h.n_classes) for h in HEADS],
-                "preprocess": {"screen_top": SCREEN_TOP, "factor": DEFAULT_FACTOR, "hud_masked": True,
+                "heads": [(h.name, h.kind, h.n_classes) for h in heads],
+                "preprocess": {"screen_top": SCREEN_TOP, "factor": factor, "hud_masked": True,
                                "rate_hz": 15},
                 "val_metrics": metrics or {}}, out)
     return out
@@ -58,10 +63,14 @@ class Predictor:
             raise ValueError(f"{path}: not an exported model (run scripts/export_model.py)")
         self.config = TrainConfig(**data["config"])
         self.device = pick_device(device)
-        self.model = build_model(self.config, pretrained=False)    # weights come from the file
+        # heads and preprocessing as stored in the file: files exported before a head is added
+        # to HEADS still load, and a model trained at another pooling factor gets its own input
+        heads = tuple(Head(name, kind, n_classes) for name, kind, n_classes in data["heads"])
+        self.factor = data["preprocess"]["factor"]
+        self.model = build_model(self.config, pretrained=False, heads=heads)    # weights from the file
         self.model.load_state_dict(data["model"])
         self.model.to(self.device).eval()
-        self.heads = {h.name: h for h in HEADS}
+        self.heads = {h.name: h for h in heads}
         self.frames: deque[np.ndarray] = deque(maxlen=self.config.n_stack)
 
     def reset(self) -> None:
@@ -72,7 +81,7 @@ class Predictor:
     def predict(self, obs: np.ndarray) -> dict:
         """Add one screen frame and return every head: probabilities for class heads (array),
         a probability for binary heads, a value for regression heads."""
-        frame = preprocess(obs)
+        frame = preprocess(obs, self.factor)
         if not self.frames:                       # start of a race: repeat the first frame, as in training
             self.frames.extend([frame] * (self.config.n_stack - 1))
         self.frames.append(frame)
@@ -91,10 +100,13 @@ class Predictor:
 
     def perception(self, obs: np.ndarray, t: float, moving: bool = True) -> Perception:
         """Model outputs in the form the guidance policy expects. ``moving`` comes from the live
-        loop (the model does not predict it). Heads the model does not have keep their defaults."""
+        loop (the model does not predict it). Heads the model does not have keep their defaults;
+        with a ``steer_to_line_8`` head, ``steer_angle`` and ``steer_side`` are filled from it."""
         p = self.predict(obs)
+        steer = p.get("steer_to_line_8")            # bearing to the line 8 tiles ahead, radians
         return Perception(t=t, turn_class_8=int(np.argmax(p["turn_class_8"])),
                           turn_class_16=int(np.argmax(p["turn_class_16"])),
                           turn_class_32=int(np.argmax(p["turn_class_32"])),
                           warning_p=p["turn_warning"], wrong_way_p=p["wrong_way"],
-                          road_margin=p["road_margin"], moving=moving)
+                          road_margin=p["road_margin"], moving=moving, steer_angle=steer,
+                          steer_side=0 if steer is None else int(np.sign(steer)))
