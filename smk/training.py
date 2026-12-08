@@ -19,9 +19,11 @@ import torch
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_recall_fscore_support
 from torch import nn
 from torch.nn import functional as F
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 
-from smk.dataset import IGNORE, REPO, SMKDataset, class_weights
+from smk import splits
+from smk.dataset import (BOT_PLAYER, IGNORE, REPO, Run, RunFiles, SMKDataset, cap_runs_per_track, class_weights,
+                         find_runs, load_runs, split_by_run, split_by_track_lists, track_frame_weights)
 from smk.models import HEADS, MAIN_HEAD, Head
 
 log = logging.getLogger(__name__)
@@ -170,41 +172,118 @@ def evaluate(model: nn.Module, loader: DataLoader, device: torch.device, heads=H
 
 @dataclass
 class TrainConfig:
-    model: str = "cnn"                  # "cnn" (M1 / M2 via n_stack) or "constant" (M0)
+    model: str = "cnn"                  # "constant" (M0), "cnn" (M1 / M2 via n_stack), "gru" (M3),
+                                        # "pretrained" (M4), see smk.models.build_model
     n_stack: int = 1
-    width: int = 32
+    width: int = 32                     # cnn / gru: channels of the first conv layer
     dropout: float = 0.2
+    hidden: int = 128                   # gru: hidden state size; pretrained: MLP size
+    encoder: str = "resnet18"           # pretrained: "resnet18" or "mobilenet_v3_small"
     epochs: int = 15
     batch_size: int = 128
     lr: float = 1e-3
     weight_decay: float = 1e-4
     mirror_p: float = 0.5
+    camera_p: float = 0.0               # probability of the synthetic camera degradation (smk.augment)
     seed: int = 0
     device: str = "auto"
+    split: str = "tracks"               # "tracks" (frozen split, configs/splits.json) or "runs"
+    holdout_track: str | None = None    # leave-one-track-out: validate on this train / val track
+    max_runs_per_track: int | None = None   # keep at most this many training runs per track
+    balance_tracks: bool = False        # sample so every training track counts the same per epoch
+    players: list[str] | None = None    # train only on these players' runs (folder names, e.g. "rita", "bot")
     val_runs: list[str] = field(default_factory=list)
 
 
-def positive_weight(train_runs, key: str, cap: float = MAX_POS_WEIGHT) -> float:
-    """negatives / positives of a binary target over valid, non-masked frames, in [1, cap]."""
+def load_split(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
+    """(train, val) runs for ``cfg.split``, with at most ``cfg.max_runs_per_track`` training runs
+    per track (random subset drawn with ``cfg.seed``). Test-track runs are never loaded, so they
+    cannot leak into training or model selection.
+
+    'tracks': runs of the train tracks / of the val tracks of the frozen split (smk.splits).
+              With ``cfg.holdout_track`` (leave-one-track-out): validate on that track, train on
+              the other train and val tracks. ``cfg.players`` only selects the *training* runs;
+              validation always uses every human player's runs (never the bot's), so models
+              trained on different players are scored on the same runs.
+    'runs':   runs of the train tracks (only of ``cfg.players`` if given), validation =
+              ``cfg.val_runs`` (random if empty).
+    """
+    train_runs, val_runs = _split_runs(cfg)
+    if cfg.max_runs_per_track:
+        train_runs = cap_runs_per_track(train_runs, cfg.max_runs_per_track, cfg.seed)
+    return train_runs, val_runs
+
+
+def _split_runs(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
+    train_tracks, val_tracks = splits.tracks("train"), splits.tracks("val")
+    if cfg.holdout_track:
+        pool = train_tracks + val_tracks
+        if cfg.split != "tracks":
+            raise ValueError("a held-out track needs split='tracks'")
+        if cfg.holdout_track not in pool:
+            raise ValueError(f"{cfg.holdout_track!r} is not a train or val track {pool}; "
+                             "test tracks are only used for the final evaluation")
+        train_tracks = [t for t in pool if t != cfg.holdout_track]
+        val_tracks = [cfg.holdout_track]
+    if cfg.split == "tracks":
+        runs = load_runs(select_files(find_runs(tracks=train_tracks + val_tracks), val_tracks, cfg.players))
+        train_runs, val_runs = split_by_track_lists(runs, train_tracks, val_tracks)
+        if not train_runs or not val_runs:
+            raise ValueError(f"need runs on both the train tracks {train_tracks} and the val tracks "
+                             f"{val_tracks} (with frames and labels: make_labels.py + rerender.py)")
+        return train_runs, val_runs
+    if cfg.split != "runs":
+        raise ValueError(f"unknown split {cfg.split!r}, expected 'tracks' or 'runs'")
+    runs = load_runs(find_runs(tracks=train_tracks, players=cfg.players))
+    if len(runs) < 2:
+        raise ValueError("need at least 2 runs with frames and labels (make_labels.py + rerender.py)")
+    if not cfg.val_runs:
+        log.warning("no --val-runs given: random validation split (may contain no hard scenarios)")
+    return split_by_run(runs, seed=cfg.seed, val_names=cfg.val_runs or None)
+
+
+def select_files(found: list[RunFiles], val_tracks, players=None) -> list[RunFiles]:
+    """Runs to load for a track split: on the val tracks every human player's runs (never the
+    bot's), whatever ``players`` is; on the other tracks only ``players``' runs (all if None)."""
+    return [f for f in found
+            if (f.player != BOT_PLAYER if f.track in val_tracks else not players or f.player in players)]
+
+
+def track_balanced_sampler(dataset: SMKDataset) -> WeightedRandomSampler:
+    """Draws samples (with replacement, ``len(dataset)`` per epoch) so that every track has the same
+    expected number of samples, however many runs and frames it has."""
+    tracks = np.array([dataset.runs[ri].track for ri in dataset.index[:, 0]])
+    _, inverse, counts = np.unique(tracks, return_inverse=True, return_counts=True)
+    weights = torch.as_tensor(1.0 / counts[inverse], dtype=torch.double)
+    return WeightedRandomSampler(weights, num_samples=len(dataset), replacement=True)
+
+
+def positive_weight(train_runs, key: str, cap: float = MAX_POS_WEIGHT, balance_tracks: bool = False) -> float:
+    """negatives / positives of a binary target over valid, non-masked frames, in [1, cap];
+    with ``balance_tracks``, under track-balanced sampling (every track weighs the same)."""
+    run_weights = track_frame_weights(train_runs) if balance_tracks else [1.0] * len(train_runs)
     y = np.concatenate([r.targets[key][r.valid] for r in train_runs])
-    y = y[~np.isnan(y)]
-    positives = float(y.sum())
+    w = np.concatenate([np.full(len(r), weight) for r, weight in zip(train_runs, run_weights)])
+    keep = ~np.isnan(y)
+    y, w = y[keep], w[keep]
+    positives = float(w[y > 0].sum())
     if positives == 0:
         return 1.0
-    return float(np.clip((len(y) - positives) / positives, 1.0, cap))
+    return float(np.clip((w.sum() - positives) / positives, 1.0, cap))
 
 
-def make_balancing(train_runs, heads=HEADS, mirror: bool = True, device=None) -> dict:
+def make_balancing(train_runs, heads=HEADS, mirror: bool = True, device=None, balance_tracks: bool = False) -> dict:
     """Loss balancing for every ``balanced`` head: inverse-frequency class weights for class heads
-    (mirror-aware when mirroring is used), ``pos_weight`` for binary heads."""
+    (mirror-aware when mirroring is used), ``pos_weight`` for binary heads. With ``balance_tracks``
+    the frequencies are those the track-balanced sampler produces, not those of the raw runs."""
     balancing = {}
     for h in heads:
         if not h.balanced:
             continue
         if h.kind == "class":
-            value = class_weights(train_runs, h.name, mirror=mirror)
+            value = class_weights(train_runs, h.name, mirror=mirror, balance_tracks=balance_tracks)
         elif h.kind == "binary":
-            value = positive_weight(train_runs, h.name)
+            value = positive_weight(train_runs, h.name, balance_tracks=balance_tracks)
         else:
             raise ValueError(f"head {h.name}: balancing is only defined for class and binary heads")
         balancing[h.name] = torch.tensor(value, dtype=torch.float32, device=device)
@@ -239,10 +318,13 @@ def fit(model: nn.Module, train_runs, val_runs, cfg: TrainConfig, out_dir: Path,
     model.to(device)
     (out_dir / "config.json").write_text(json.dumps({**asdict(cfg), "code": code_version()}, indent=2))
 
-    train_loader = DataLoader(SMKDataset(train_runs, cfg.n_stack, cfg.mirror_p), batch_size=cfg.batch_size,
-                              shuffle=True, drop_last=True)
+    train_set = SMKDataset(train_runs, cfg.n_stack, cfg.mirror_p, cfg.camera_p)
+    sampler = track_balanced_sampler(train_set) if cfg.balance_tracks else None
+    train_loader = DataLoader(train_set, batch_size=cfg.batch_size, shuffle=sampler is None, sampler=sampler,
+                              drop_last=True)
     val_loader = DataLoader(SMKDataset(val_runs, cfg.n_stack, mirror_p=0.0), batch_size=4 * cfg.batch_size)
-    balancing = make_balancing(train_runs, heads, mirror=cfg.mirror_p > 0, device=device)
+    balancing = make_balancing(train_runs, heads, mirror=cfg.mirror_p > 0, device=device,
+                               balance_tracks=cfg.balance_tracks)
     log.info("loss balancing: %s",
              {k: np.round(v.cpu().numpy().astype(float), 2).tolist() for k, v in balancing.items()})
     trainable = [p for p in model.parameters() if p.requires_grad]

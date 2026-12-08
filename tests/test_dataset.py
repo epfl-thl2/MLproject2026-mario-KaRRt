@@ -5,8 +5,9 @@ import numpy as np
 import pytest
 
 from smk.dataset import (HORIZONS, HUD_ROWS, IGNORE, MIRROR_TURN, TURN_CLASSES, Run, black_out_hud,
-                         class_counts, class_weights, downsample, find_runs, load_run, mirror_sample,
-                         split_by_run, split_by_track)
+                         cap_runs_per_track, class_counts, class_weights, downsample, find_runs, load_run,
+                         mirror_sample,
+                         split_by_run, split_by_track, split_by_track_lists)
 from smk.track import SURFACE_ROAD
 
 N60, STRIDE, H, W = 400, 4, HUD_ROWS + 8, 16
@@ -172,6 +173,16 @@ def test_splits_keep_runs_whole(data):
     assert {r.track for r in train} == {"A"} and {r.track for r in test} == {"B"}
 
 
+def test_split_by_track_lists_drops_other_tracks(data):
+    raw, labels = data
+    make_run(raw, labels, "r4", state="C.TimeTrial", seed=4)       # e.g. a test track
+    runs = runs_of(data)
+    train, val = split_by_track_lists(runs, ["A"], ["B"])
+    assert [r.name for r in train] == ["r1", "r2"] and [r.name for r in val] == ["r3"]
+    with pytest.raises(ValueError, match="both"):
+        split_by_track_lists(runs, ["A", "B"], ["B"])
+
+
 def test_class_weights():
     runs = runs_of_classes([0] * 6 + [1] * 3 + [2] * 1)
     assert np.allclose(class_counts(runs), [6, 3, 1, 0, 0])
@@ -197,3 +208,14 @@ def test_torch_dataset(data):
     assert x.shape == (12, H, W) and x.dtype == torch.float32 and 0 <= x.min() and x.max() <= 1
     batch_x, batch_y = next(iter(torch.utils.data.DataLoader(ds, batch_size=8)))
     assert batch_x.shape == (8, 12, H, W) and batch_y["turn_class_16"].dtype == torch.int64
+
+
+def test_cap_runs_per_track():
+    runs = [Run(f"{t}{i}", "p", t, np.zeros((1, 1, 1, 3), np.uint8), np.arange(1), np.ones(1, bool))
+            for t, n in (("A", 5), ("B", 2)) for i in range(n)]
+    capped = cap_runs_per_track(runs, 3, seed=0)
+    assert sum(r.track == "A" for r in capped) == 3 and [r.name for r in capped if r.track == "B"] == ["B0", "B1"]
+    assert [r.name for r in capped] == [r.name for r in runs if r in capped]          # original order kept
+    assert [r.name for r in cap_runs_per_track(runs, 3, seed=0)] == [r.name for r in capped]
+    with pytest.raises(ValueError):
+        cap_runs_per_track(runs, 0)
