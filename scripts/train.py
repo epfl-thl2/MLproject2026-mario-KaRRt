@@ -119,6 +119,11 @@ def report(val: dict) -> str:
         m = val[name]
         lines.append(f"  {name:14} F1 {m['f1']:.3f}  precision {m['precision']:.3f}  recall {m['recall']:.3f}"
                      f"  (positives {m['positive_rate']:.1%})")
+    lines.append(f"  {'road_margin':14} MAE {val['road_margin']['mae']:.2f} tiles")
+    if "steer_to_line_8" in val:                  # runs trained before Dec 8 have no steering head
+        m = val["steer_to_line_8"]
+        lines.append(f"  {'steer_to_line_8':14} MAE {m['mae_deg']:.1f} deg  side acc {m['side_acc']:.3f}"
+                     f"  side acc where the guidance uses it {m.get('side_acc_guided', float('nan')):.3f}")
     lines.append(f"  {'act_steer':14} acc {val['act_steer']['accuracy']:.3f}  "
                  f"macro-F1 {val['act_steer']['macro_f1']:.3f}")
     return "\n".join(lines)
