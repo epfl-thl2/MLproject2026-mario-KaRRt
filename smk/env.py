@@ -1,8 +1,12 @@
-"""Super Mario Kart (SNES) environment helpers on top of stable-retro."""
+"""Super Mario Kart (SNES) environment helpers on top of stable-retro.
+
+stable-retro is imported only when an emulator is made (`make_env`), so the constants here, and
+the modules that only need them (labels, reference, dataset), work without it, e.g. in CI.
+"""
+from functools import cache
 from pathlib import Path
 
 import numpy as np
-import stable_retro as retro
 
 REPO = Path(__file__).resolve().parents[1]
 INTEGRATION_DIR = REPO / "integration"
@@ -19,11 +23,20 @@ PHYSICS_BASE = 0xB00
 GAME_MODE_RACE = 28
 TOP_HALF_ROWS = 112  # driver view; rows 112-223 are the course map
 
-retro.data.Integrations.add_custom_path(str(INTEGRATION_DIR))
 
 
-def make_env(state=retro.State.NONE, render_mode=None):
+@cache
+def _retro():
+    """Import stable-retro and register our integration folder (once)."""
+    import stable_retro as retro
+
+    retro.data.Integrations.add_custom_path(str(INTEGRATION_DIR))
+    return retro
+
+
+def make_env(state="none", render_mode=None):
     """state: name of a .state file in the integration folder, or 'none' to boot from power-on."""
+    retro = _retro()
     if isinstance(state, str) and state.lower() == "none":
         state = retro.State.NONE
     return retro.make(
