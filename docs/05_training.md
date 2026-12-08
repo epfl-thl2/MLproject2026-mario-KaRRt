@@ -115,7 +115,7 @@ message = policy.step(perception)             # smk.guidance.GuidancePolicy
 
 Current labels, one seed, best epoch on the validation set.
 
-**Track split**: trained on the 7 training tracks, validated on Ghost Valley 2, a track never seen in training.
+**Track split**: validated on Ghost Valley 2 (3 runs), a track never seen in training. Trained on one player's runs only (the team's runs on the Drive were not included yet): 36 runs on 5 of the 7 training tracks (Mario Circuit 1, Donut Plains 1, Ghost Valley 1, Choco Island 1, Bowser Castle 2), 23 of them on Mario Circuit 1. Bowser Castle 1 and 3 had no runs yet.
 
 | Model | F1@16 | F1@32 | Warning F1 | Angle MAE@16 |
 |---|---|---|---|---|
@@ -125,7 +125,7 @@ Current labels, one seed, best epoch on the validation set.
 
 **Seen-track control**: M2 with `--split runs`, validated on 3 held-out runs of Mario Circuit 1, a track that is also in training: F1@16 0.78, F1@32 0.83, warning F1 0.80, angle MAE@16 12.8°.
 
-Reading: the models learn the task on a track they have seen but transfer poorly to a new one (0.78 → 0.40). With only 7 training tracks, the gap comes from the lack of track variety rather than from the architecture. Stacking 4 frames (M2) does not beat a single frame (M1) on the new track; with one seed, differences of about 0.02 are within noise.
+Reading: the models learn the task on a track they have seen but transfer poorly to a new one (0.78 → 0.40). With 5 training tracks, one player and most runs on a single track, the gap comes from the lack of variety in the data rather than from the architecture; the next step is to retrain on all the team's runs. Stacking 4 frames (M2) does not beat a single frame (M1) on the new track; with one seed, differences of about 0.02 are within noise.
 
 ## 9. Limitations
 
