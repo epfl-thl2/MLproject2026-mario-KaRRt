@@ -37,8 +37,8 @@ This opens Mario Circuit 1 Time Trial with guidance from the RAM oracle. Hold **
 ## Recording gameplay
 
 ```bash
-.venv/bin/python -m scripts.record --player rihab                               # Mario Circuit 1 time trial
-.venv/bin/python -m scripts.record --player rihab --state DonutPlains1.TimeTrial
+.venv/bin/python -m scripts.record --player '<your-name>'  # Mario Circuit 1 time trial
+.venv/bin/python -m scripts.record --player '<your-name>' --state DonutPlains1.TimeTrial
 .venv/bin/python -m scripts.record --list-states
 ```
 

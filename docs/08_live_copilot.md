@@ -12,7 +12,7 @@ Follow the [repository setup](../README.md#setup), then run from the repository 
 
 The default run is Mario Circuit 1 Time Trial with the RAM oracle. Hold **X** to accelerate, steer with the **arrow keys**, and press **Esc** to quit. Use `--state <Course>.TimeTrial` to choose another generated start state. Oracle mode also needs a reference file in `references/` for that course.
 
-The emulator targets 60 fps and the guidance policy runs every four frames (about 15 Hz). The oracle derives perception from emulator RAM and the reference line. With `--checkpoint`, the live loop instead fills the same perception fields from a training CNN's predictions on game frames. Both modes feed the same policy and speak its short cues. See the [guidance interface](07_guidance.md) for the perception fields and cue vocabulary. On exit, the script reports frame rate, cue count, and median and 95th-percentile timings for its stages.
+The emulator targets 60 fps and the guidance policy runs every four frames (about 15 Hz). The oracle derives perception from emulator RAM and the reference line. With `--checkpoint`, the live loop feeds a training CNN's predictions on game frames into the same policy. Model mode gives turn and wrong-way guidance only, alongside the race announcements. Steering corrections (`NUDGE_*` and `BACK_*`) are available in oracle mode and require a bearing-to-line model head in model mode. See the [guidance interface](07_guidance.md) for the perception fields and cue vocabulary. On exit, the script reports frame rate, cue count, and median and 95th-percentile timings for its stages.
 
 ## 2. Speech and latency
 
@@ -20,7 +20,7 @@ The emulator targets 60 fps and the guidance policy runs every four frames (abou
 - The live loop says “Go!” when the Time Trial countdown ends, announces the first four completed laps when speech is free, and says “Lap five complete. Finish!” at the end. Immediate guidance can interrupt a lap cue. The game’s **Retry** option resets lap tracking, guidance, and frame history at the next start.
 - After the finish, the live loop reads the final timer digits from the native game image, prints the result to the terminal, and announces it to the hundredth of a second. Speech synthesis for the time runs in the background while the emulator keeps rendering. If the digits are unreadable, the terminal reports that and the finish cue still plays.
 - Add `--tones` to use the [guidance layer’s stereo tones](07_guidance.md#7-stereo-tone-cues-dec-2) for immediate turns and steering corrections. Left cues play on the left and right cues play on the right. Start, finish, and advance warnings remain spoken. MP4 capture includes both audio channels.
-- The default engine is macOS `say`. The script prepares missing clips before opening the game and reuses them from `runs/speech-cache/` on later launches. If macOS generates a silent clip, the script falls back to invoking `say` asynchronously as each cue is issued.
+- The default engine is macOS `say`. The script prepares missing clips before opening the game and reuses them from `runs/speech-cache/` on later launches. If `say` generates a silent clip, that cue falls back to asynchronous live speech while the other cached clips remain available.
 - To use Piper, install `piper-tts` into the project environment and download a voice. Keep its `.onnx` and `.onnx.json` files together. Pass `--piper-model /path/to/voice.onnx` to the live script. See the [Piper CLI instructions](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/CLI.md).
 - To check audio quickly, run `say "Left turn ahead"` in the terminal. Add `--mute` to the live script to test gameplay and policy timing without audio. Recovery tokens such as `BACK_LEFT` mean steer left while moving forward to get back toward the driving line.
 
@@ -43,12 +43,14 @@ Install FFmpeg and make sure `ffmpeg` is on your PATH. For the model demo, insta
 
 Replace the example checkpoint and voice paths with your own. Drive a lap and press **Esc** to encode the MP4. The video contains gameplay frames and the cached speech cues as they were scheduled during the run. You can omit `--checkpoint` to record an oracle demo, and omit `--piper-model` if macOS produces usable cached clips. Use a new output filename for each capture. If `say` falls back to live speech, use working Piper clips for recording the speech track.
 
+The recorder stores raw RGB frames until encoding. At 60 fps this uses about 10 MB/s of temporary disk space, or about 1.2 GB for two minutes.
+
 ## 4. Verified and still to do
 
 | Area | Verified | Still to do |
 |---|---|---|
 | Live loop | Headless oracle run sustained 60 fps and dispatched guidance. All 10 guidance tests passed. | Playtest cue timing with real speech and headphones and tune cues that arrive too late. |
-| Speech | Cache reuse and silent-clip fallback checked. In one shell run, macOS took 609–630 ms per uncached clip and generated silent files. | Run Piper with a real voice, compare the spoken cues, and measure message-to-audible-onset latency. |
-| Demo | Verified MP4 video and audio with synthetic cues at live guidance events. | Run Rita’s actual checkpoint, verify the live predictions and inference latency, and record a complete lap with audible guidance. |
-| Training data | The recorder, start-state generator, and replay pipeline are in place. | Confirm which recordings are on the shared drive, finish any missing runs or reference laps, and evaluate the trained model on the frozen track split. |
+| Speech | Cache reuse and silent-clip fallback checked. One shell run produced silent `say` files and took 609–630 ms per uncached clip. Kenza's Mac produced 15 audible clips on the first launch. | Run Piper with a real voice, compare the spoken cues, and measure message-to-audible-onset latency. |
+| Demo | Verified MP4 video and audio with synthetic cues at live guidance events. [PR #7](https://github.com/epfl-thl2/MLproject2026-mario-KaRRt/pull/7) adds `scripts/export_model.py --best` to produce a self-contained `model.pt` and `smk.inference.Predictor` for inference on live frames. | Wire `Predictor` into the live loop, verify predictions and inference latency with the exported model, and record a complete lap with audible guidance. |
+| Training data | Recordings are on the shared drive under `data/raw/<player>/`. Training and evaluation on the frozen track split are in [PR #4](https://github.com/epfl-thl2/MLproject2026-mario-KaRRt/pull/4), with leave-one-track-out cross-validation in [PR #9](https://github.com/epfl-thl2/MLproject2026-mario-KaRRt/pull/9). | Finish any missing runs or reference laps. |
 | Camera capture | The capture approach is outlined in the [team plan](06_plan_nov26_dec03.md). | Film a track with an iPhone, log emulator RAM, and align the video and log with a visible flash frame. |

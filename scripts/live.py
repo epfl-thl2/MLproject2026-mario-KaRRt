@@ -155,8 +155,9 @@ def load_speech(piper_model=None, tones=False):
             if not any(sound.get_raw()):
                 if piper_model is not None:
                     raise ValueError("Piper generated a silent clip")
-                print("macOS returned a silent clip. Using live speech instead.", flush=True)
-                return {}
+                print(f"say generated a silent clip for {name}. Using live speech for this cue.",
+                      flush=True)
+                continue
             sounds[name] = trim_go_silence(sound) if name == GO.name else sound
             clip.replace(path)
     return sounds
@@ -332,14 +333,17 @@ def run(args):
                         pygame.mixer.Channel(1).stop()
                         if demo_stream:
                             demo_cues[1].append((frames, b""))
+                    if channel == 0 and speech_process is not None and speech_process.poll() is None:
+                        speech_process.terminate()
                     if sound is not None:
                         pygame.mixer.Channel(channel).play(sound)
                         message.duration = sound.get_length()
                         if demo_stream:
                             demo_cues[channel].append((frames, sound.get_raw()))
                     elif channel == 0:
-                        if speech_process is not None and speech_process.poll() is None:
-                            speech_process.terminate()
+                        pygame.mixer.Channel(0).stop()
+                        if demo_stream:
+                            demo_cues[0].append((frames, b""))
                         speech_process = subprocess.Popen(["say", message.token.text])
                     timings["message to audio dispatch"].append(perf_counter() - issued)
 
