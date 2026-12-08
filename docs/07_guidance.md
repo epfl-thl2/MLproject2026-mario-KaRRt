@@ -19,7 +19,7 @@
 | `warning_p` | P(turn starts in 1–3 s) | sigmoid(`turn_warning`) | 0/1 label |
 | `wrong_way_p` | P(wrong way) | sigmoid(`wrong_way`) | 0/1 label |
 | `road_margin` | tiles to the road edge (< 0 off road) | `road_margin` head | RAM labels |
-| `steer_side`, `steer_angle` | which way / how far (rad, + right) to turn to point at the line 8 tiles ahead | **new head needed: `steer_to_line_8`** (regression) | `steer_to_line_8` |
+| `steer_side`, `steer_angle` | which way / how far (rad, + right) to turn to point at the line 8 tiles ahead | `steer_to_line_8` head (regression, since Dec 8) | `steer_to_line_8` |
 | `next_turn_dir`, `next_turn_angle` | direction / total angle of the next turn | **optional new heads** (`next_turn_dir` class, `next_turn_angle` regression); 0 = unknown | labels |
 | `moving` | kart is moving (no turn messages during the countdown) | `Predictor`: mean change between consecutive model inputs > 2.0 (`MOVING_DIFF`) | speed > 2 tiles/s |
 
@@ -64,7 +64,7 @@ It is a deliberately simple, explicit model — the point is a repeatable, objec
 - **oracle**: policy on RAM perception → audio-only driver (3 seeds = 3 reaction-time draws);
 - **tones**, **tones_fast**, **tones_h16**: oracle with stereo tone cues (section 7);
 - **autopilot**: sighted RAM autopilot (rough ceiling; note it cannot recover once off road).
-- **model**, **model_tones**: the same policy, driver and rate on an exported vision model's predictions (`--model checkpoints/<run>/model.pt`, `smk.inference.Predictor` on the rendered screen every 4th frame), with speech / tones. `moving` comes from frame differences, not RAM. A model without the `steer_to_line_8` head gives no `NUDGE` / `BACK` corrections, and no model predicts `next_turn_dir` / `next_turn_angle` (the `SOON` direction comes from `turn_class_16`). Each run also records how often the model's perception agrees with the oracle's on the guidance steps once the race has started: turn class at 32 tiles, wrong way, moving, and steer side (only with a steering head, where the oracle gives a side).
+- **model**, **model_tones**: the same policy, driver and rate on an exported vision model's predictions (`--model checkpoints/<run>/model.pt`, `smk.inference.Predictor` on the rendered screen every 4th frame), with speech / tones. `moving` comes from frame differences, not RAM. A model without the `steer_to_line_8` head gives no `NUDGE` / `BACK` corrections, and no model predicts `next_turn_dir` / `next_turn_angle` (the `SOON` direction comes from `turn_class_16`). Each run also records how often the model's perception agrees with the oracle's on the guidance steps once the race has started, on the steps where each output is defined as in training: turn class at 32 tiles (kart within 10 tiles of the line), wrong way and moving (every step), and, with a steering head and not driving the wrong way, the steer side (line > 5° to one side, as `side_acc`) and the steer side where the guidance uses it (off road, within 1 tile of the edge or > 25° off the line, as `side_acc_guided`).
 
 `moving` from frames (Dec 8): on 7 train / val tracks, 60 s of oracle-guided driving, a threshold of 2.0 on the mean absolute change of the (56 × 128, HUD-masked) model input agrees with "speed > 2 tiles/s" on 88–99 % of steps, and misses < 6 % of moving steps. Most disagreements are the kart turning while slow or stuck on a wall: the view rotates, so the screen changes. The threshold of 1.0 first used in the live loop fires during the countdown on Bowser Castle (the lava animation changes the screen by ~1.1).
 

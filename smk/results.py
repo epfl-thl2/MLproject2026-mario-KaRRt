@@ -29,6 +29,9 @@ METRICS = [
     ("MAE@16 (deg)", "turn_ahead_16", "mae_deg"),
     ("wrong-way F1", "wrong_way", "f1"),
     ("steer acc", "act_steer", "accuracy"),
+    ("MAE steer (deg)", "steer_to_line_8", "mae_deg"),
+    ("steer side acc", "steer_to_line_8", "side_acc"),
+    ("steer side acc (guided)", "steer_to_line_8", "side_acc_guided"),
 ]
 
 
@@ -69,14 +72,14 @@ class RunResult:
         return f"{model}-s{cfg['n_stack']}{options}{holdout}{commit}{dirty}"
 
     def metric(self, head: str, key: str, epoch: str = "best") -> float:
-        """Validation metric at the best epoch (picked on the validation set) or the final one."""
+        """Validation metric at the best epoch (picked on the validation set) or the final one;
+        NaN for a head the run does not have (trained before the head existed)."""
         if epoch not in EPOCHS:
             raise ValueError(f"epoch must be one of {EPOCHS}, got {epoch!r}")
-        if epoch == "best":
-            return float(self.summary["val"][head][key])
-        if self.final is None:
+        if epoch == "final" and self.final is None:
             raise ValueError(f"{self.name} has no metrics.jsonl: the final epoch is unknown")
-        return float(self.final[head][key])
+        val = self.summary["val"] if epoch == "best" else self.final
+        return float(val.get(head, {}).get(key, np.nan))
 
 
 def load_results(names=None, train_dir: Path = TRAIN_DIR) -> list[RunResult]:
@@ -114,6 +117,14 @@ def compare(results: list[RunResult], metrics=METRICS) -> list[dict]:
     return sorted(rows, key=lambda row: row["label"])
 
 
+def cell(column: str, mean: float, std: float | None = None) -> str:
+    """One table cell (1 decimal for MAE columns, 3 otherwise); '–' for a metric the runs lack."""
+    if np.isnan(mean):
+        return "–"
+    precision = 1 if column.startswith("MAE") else 3
+    return f"{mean:.{precision}f}" + ("" if std is None else f" ± {std:.{precision}f}")
+
+
 def format_table(rows: list[dict], metrics=METRICS) -> str:
     """Markdown table with mean ± std over seeds."""
     header = ["model", "seeds"] + [column for column, _, _ in metrics]
@@ -122,9 +133,7 @@ def format_table(rows: list[dict], metrics=METRICS) -> str:
         cells = [row["label"], str(len(row["seeds"]))]
         for column, _, _ in metrics:
             mean, std = row[column]
-            precision = 1 if column.startswith("MAE") else 3
-            cells.append(f"{mean:.{precision}f} ± {std:.{precision}f}" if len(row["seeds"]) > 1
-                         else f"{mean:.{precision}f}")
+            cells.append(cell(column, mean, std if len(row["seeds"]) > 1 else None))
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -166,12 +175,11 @@ def format_cross_validation(cv: dict, metrics=METRICS) -> str:
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     for track, fold in cv["folds"].items():
         cells = [track, str(len(fold["seeds"]))]
-        cells += [f"{fold[c]:.1f}" if c.startswith("MAE") else f"{fold[c]:.3f}" for c, _, _ in metrics]
+        cells += [cell(column, fold[column]) for column, _, _ in metrics]
         lines.append("| " + " | ".join(cells) + " |")
     cells = [f"**mean ± std over {len(cv['folds'])} tracks**", ""]
     for column, _, _ in metrics:
-        mean, std = cv["overall"][column]
-        precision = 1 if column.startswith("MAE") else 3
-        cells.append(f"**{mean:.{precision}f} ± {std:.{precision}f}**")
+        value = cell(column, *cv["overall"][column])
+        cells.append(value if value == "–" else f"**{value}**")
     lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)

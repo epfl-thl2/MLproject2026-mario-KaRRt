@@ -19,7 +19,14 @@ Conditions:
     autopilot  sighted RAM autopilot (ceiling, not a guidance condition)
 
 For the model conditions each run also records how often the model's perception agrees with the
-oracle's on the frames where guidance runs (turn class at 32 tiles, wrong way, moving, steer side).
+oracle's on the guidance steps once the race has started, on the steps where each output is
+defined as in training (smk.training.evaluate):
+    turn_class_32       kart within DEFAULT_MAX_OFFSET (10 tiles) of the line (the `geo` mask)
+    wrong_way, moving   every step
+    steer_side          steering head only; not driving the wrong way (the bearing is then ~180 deg
+                        and its sign arbitrary), line > 5 deg to one side (as side_acc)
+    steer_side_guided   same, on the steps where the guidance uses the side: off road, within
+                        1 tile of the edge or > 25 deg off the line (as side_acc_guided)
 
 Writes runs/closed_loop/results.jsonl (one line per run) and prints a summary table.
 """
@@ -33,12 +40,14 @@ import numpy as np
 from smk import splits
 from smk.autopilot import Autopilot
 from smk.blind_driver import TONE_REACTION_FAST, BlindDriver, NoGuidanceDriver
+from smk.dataset import DEFAULT_MAX_OFFSET
 from smk.env import GAME_MODE_RACE, REPO, action, make_env, physics_map
 from smk.guidance import GuidancePolicy
 from smk.inference import Predictor
 from smk.oracle import OracleLabeler
 from smk.reference import Reference
 from smk.track import SURFACE_ROAD, surface_category
+from smk.training import SIDE_DEADBAND, guidance_uses_side
 
 OUT = REPO / "runs" / "closed_loop"
 MODEL = ("model", "model_tones")
@@ -47,16 +56,24 @@ TONES = ("tones", "tones_fast", "tones_h16", "model_tones")
 POLICY_EVERY = 4   # frames: guidance runs at 15 Hz, like the vision model will
 
 
-def agreement(model_p, oracle_p):
-    """Per-step agreement of the model's perception with the oracle's (None: not comparable)."""
-    return {
-        "turn_class_32": model_p.turn_class_32 == oracle_p.turn_class_32,
-        "wrong_way": (model_p.wrong_way_p > 0.5) == (oracle_p.wrong_way_p > 0.5),
-        "moving": model_p.moving == oracle_p.moving,
-        # steering side only where the model has a steering head and the oracle a side
-        "steer_side": (model_p.steer_side == oracle_p.steer_side
-                       if model_p.steer_angle is not None and oracle_p.steer_side else None),
-    }
+AGREEMENT = ("turn_class_32", "wrong_way", "moving", "steer_side", "steer_side_guided")
+
+
+def agreement(model_p, oracle_p, lateral_offset):
+    """Per-step agreement of the model's perception with the oracle's; None where an output is not
+    defined (masked in training), see the module docstring."""
+    out = dict.fromkeys(AGREEMENT)
+    if abs(lateral_offset) <= DEFAULT_MAX_OFFSET:
+        out["turn_class_32"] = model_p.turn_class_32 == oracle_p.turn_class_32
+    out["wrong_way"] = (model_p.wrong_way_p > 0.5) == (oracle_p.wrong_way_p > 0.5)
+    out["moving"] = model_p.moving == oracle_p.moving
+    if model_p.steer_angle is not None and oracle_p.wrong_way_p <= 0.5:
+        same_side = model_p.steer_side == oracle_p.steer_side
+        if abs(oracle_p.steer_angle) > SIDE_DEADBAND:
+            out["steer_side"] = same_side
+        if oracle_p.steer_side and guidance_uses_side(oracle_p.steer_angle, oracle_p.road_margin):
+            out["steer_side_guided"] = same_side
+    return out
 
 
 def run_episode(track, condition, seed, seconds, predictor=None):
@@ -84,7 +101,7 @@ def run_episode(track, condition, seed, seconds, predictor=None):
     off_road = wrong = moving = 0
     offsets = []
     lap_start = None
-    agree = {k: [] for k in ("turn_class_32", "wrong_way", "moving", "steer_side")}
+    agree = {k: [] for k in AGREEMENT}
     if predictor is not None:
         predictor.reset()
     for f in range(n_frames):
@@ -95,7 +112,7 @@ def run_episode(track, condition, seed, seconds, predictor=None):
             if condition in MODEL:
                 oracle_p, p = p, predictor.perception(obs, t)       # moving from frame differences
                 if info["game_mode"] == GAME_MODE_RACE and started is not None:
-                    for k, v in agreement(p, oracle_p).items():
+                    for k, v in agreement(p, oracle_p, lab["lateral_offset"]).items():
                         if v is not None:
                             agree[k].append(v)
             msg = policy.step(p)

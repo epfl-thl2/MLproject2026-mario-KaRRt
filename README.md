@@ -50,7 +50,7 @@ Then follow the "Reproduce" section of the [emulator check](docs/02_emulator_che
 Episodes go to `data/raw/<player>/<state>/<timestamp>.npz` + `.json` (git-ignored). We store only **actions + RAM variables per frame** (~0.5 KB/s) plus frame checksums; the emulator is deterministic, so frames are regenerated when needed:
 
 ```bash
-.venv/bin/python scripts/rerender.py data/raw --stride 4    # 15 Hz top-half frames, checksums verified
+.venv/bin/python scripts/rerender.py data/raw --stride 4    # 15 Hz top-half frames, checksums verified; skips runs already rendered
 ```
 
 **Start states for all tracks:** `python scripts/make_start_states.py` creates `<Course>.TimeTrial` for the 15 courses of the Mushroom, Flower and Star cups (~1 min; `.state` files are git-ignored, so each teammate runs it once). For anything else (other characters, Grand Prix), use `python scripts/record.py --state none --no-record`, navigate with the keyboard and press **F5** on the start line before the timer starts.

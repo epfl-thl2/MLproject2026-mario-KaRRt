@@ -43,9 +43,25 @@ HEADS: tuple[Head, ...] = (
     Head("turn_warning", "binary"),
     Head("wrong_way", "binary", weight=0.5, balanced=True),      # ~3 % positives in training
     Head("road_margin", "regression", weight=0.2),
+    Head("steer_to_line_8", "regression"),      # bearing to the line 8 tiles ahead: guidance NUDGE / BACK
     Head("act_steer", "class", len(STEER_CLASSES), weight=0.2, balanced=True),
 )
 MAIN_HEAD = "turn_class_16"        # headline metric and model selection
+
+
+def head_layout(heads=HEADS) -> list[tuple[str, str, int]]:
+    """What a saved model needs to rebuild its output layers: (name, kind, n_classes) per head."""
+    return [(h.name, h.kind, h.n_classes) for h in heads]
+
+
+def heads_from_layout(layout) -> tuple[Head, ...]:
+    return tuple(Head(name, kind, n_classes) for name, kind, n_classes in layout)
+
+
+def heads_in_state_dict(state: dict) -> tuple[Head, ...]:
+    """The ``HEADS`` whose output layer is in ``state``: the heads of a checkpoint saved before
+    checkpoints stored their layout, so it still loads after a head is added to ``HEADS``."""
+    return tuple(h for h in HEADS if any(key.endswith(f"layers.{h.name}.weight") for key in state))
 
 
 def conv_block(c_in: int, c_out: int, kernel: int) -> nn.Sequential:

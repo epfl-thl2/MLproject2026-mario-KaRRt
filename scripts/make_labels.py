@@ -1,12 +1,13 @@
 """Compute labels for recorded episodes.
 
-    python scripts/make_labels.py data/raw                 # every episode
+    python scripts/make_labels.py data/raw                 # every episode (tracks without a reference are skipped)
     python scripts/make_labels.py data/raw/kenza/.../x.npz --plot
 
 Writes data/labels/<player>/<state>/<timestamp>.labels.npz (+ .json). With --plot, also a
 QA figure next to it.
 """
 import argparse
+import json
 from pathlib import Path
 
 import matplotlib
@@ -17,7 +18,7 @@ import matplotlib.pyplot as plt
 
 from smk.labels import HORIZONS, TURN_CLASSES, label_episode
 from smk.recording import load
-from smk.reference import Reference, course_key
+from smk.reference import REFERENCE_DIR, Reference, course_key
 from smk.track import road_mask
 
 
@@ -68,8 +69,13 @@ p.add_argument("--plot", action="store_true")
 args = p.parse_args()
 
 files = sorted(args.path.rglob("*.npz")) if args.path.is_dir() else [args.path]
+no_reference = {}                      # course -> number of episodes skipped
 for f in files:
     if ".frames_" in f.name:
+        continue
+    course = course_key(json.loads(f.with_suffix(".json").read_text())["state"])
+    if not (REFERENCE_DIR / f"{course}.npz").exists():     # labels need the course's reference line
+        no_reference[course] = no_reference.get(course, 0) + 1
         continue
     out, labels = label_episode(f)
     r = labels["racing"]
@@ -80,3 +86,6 @@ for f in files:
           f"| on-line |offset|<3: {np.mean(np.abs(labels['lateral_offset'][r]) < 3):.1%}")
     if args.plot:
         qa_plot(f, labels, out.with_name(out.name.replace(".labels.npz", ".labels.png")))
+if no_reference:
+    print("skipped (no reference line, see scripts/make_reference.py): "
+          + ", ".join(f"{course} ({n} episodes)" for course, n in sorted(no_reference.items())))

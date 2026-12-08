@@ -113,3 +113,9 @@ def test_cross_validation_scores_the_final_epoch_by_default(tmp_path):
     write_run(tmp_path, "c", 0, 0.7, holdout_track="C")                    # no metrics.jsonl
     with pytest.raises(ValueError, match="final epoch"):
         cross_validation(load_results(train_dir=tmp_path))
+
+
+def test_metrics_of_heads_a_run_lacks_show_as_dashes(tmp_path):
+    write_run(tmp_path, "a", 0, 0.5)                                       # trained before the steering head
+    rows = compare(load_results(train_dir=tmp_path))
+    assert "| – |" in format_table(rows) and "0.500" in format_table(rows)

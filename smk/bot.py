@@ -44,9 +44,12 @@ MAX_KART_STEP = 2.0         # tiles in one frame: more is a respawn, where a jum
 
 def autopilot_settings(seed: int) -> dict:
     """Autopilot settings of the run with this seed. Consecutive seeds walk through every
-    combination of ``AUTOPILOT_VARIATION`` before any repeats (27 different clean runs per track)."""
+    combination of ``AUTOPILOT_VARIATION`` before any repeats (27 different clean runs per track),
+    in a fixed shuffled order: in product order, neighbouring seeds differ only in the dead band,
+    which often does not change the lap at all."""
     combinations = list(itertools.product(*AUTOPILOT_VARIATION.values()))
-    return dict(zip(AUTOPILOT_VARIATION, combinations[seed % len(combinations)], strict=True))
+    order = np.random.default_rng(0).permutation(len(combinations))
+    return dict(zip(AUTOPILOT_VARIATION, combinations[order[seed % len(combinations)]], strict=True))
 
 
 def actions_hash(actions: np.ndarray) -> str:
