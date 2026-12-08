@@ -21,7 +21,8 @@ CUPS = [
     ["KoopaBeach1", "ChocoIsland2", "VanillaLake1", "BowserCastle3", "MarioCircuit4"],
 ]
 # power-on -> title -> 1P -> Time Trial -> OK -> Mario -> OK -> course select (cursor on course list)
-TO_COURSE_SELECT = "WAIT:700 START:4 WAIT:90 B:4 WAIT:90 DOWN:4 WAIT:30 B:4 WAIT:60 B:4 WAIT:180 B:4 WAIT:90 B:4 WAIT:180"
+TO_COURSE_SELECT = ("WAIT:700 START:4 WAIT:90 B:4 WAIT:90 DOWN:4 WAIT:30 B:4 WAIT:60 B:4 WAIT:180 "
+                    "B:4 WAIT:90 B:4 WAIT:180")
 RACE_LOAD_WAIT = 200   # frames after confirming: race shown, timer still at 00"00
 
 

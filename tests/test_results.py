@@ -6,15 +6,23 @@ import pytest
 from smk.results import compare, cross_validation, format_cross_validation, format_table, load_results
 
 
-def write_run(train_dir, name, seed, f1, model="cnn", n_stack=1, **extra):
+def val_metrics(f1):
+    val = {f"turn_class_{d}": {"macro_f1": f1, "accuracy": 0.5} for d in (8, 16, 32)}
+    return val | {"turn_warning": {"f1": 0.5}, "turn_ahead_16": {"mae_deg": 10.0},
+                  "wrong_way": {"f1": 0.1}, "act_steer": {"accuracy": 0.7}}
+
+
+def write_run(train_dir, name, seed, f1, model="cnn", n_stack=1, final_f1=None, **extra):
+    """A finished run: summary.json holds ``f1`` (best epoch); with ``final_f1``, metrics.jsonl
+    has two epochs, the last one at ``final_f1``."""
     run = train_dir / name
     run.mkdir(parents=True)
     config = {"model": model, "n_stack": n_stack, "seed": seed, "device": "auto", "val_runs": ["v1"], **extra}
-    val = {f"turn_class_{d}": {"macro_f1": f1, "accuracy": 0.5} for d in (8, 16, 32)}
-    val |= {"turn_warning": {"f1": 0.5}, "turn_ahead_16": {"mae_deg": 10.0},
-            "wrong_way": {"f1": 0.1}, "act_steer": {"accuracy": 0.7}}
     (run / "config.json").write_text(json.dumps(config))
-    (run / "summary.json").write_text(json.dumps({"val": val}))
+    (run / "summary.json").write_text(json.dumps({"val": val_metrics(f1)}))
+    if final_f1 is not None:
+        epochs = [{"epoch": 1, "val": val_metrics(f1)}, {"epoch": 2, "val": val_metrics(final_f1)}]
+        (run / "metrics.jsonl").write_text("".join(json.dumps(e) + "\n" for e in epochs))
 
 
 def test_groups_seeds_and_reports_mean_std(tmp_path):
@@ -60,7 +68,7 @@ def test_cross_validation_averages_seeds_then_tracks(tmp_path):
     write_run(tmp_path, "a0", 0, 0.4, holdout_track="A")
     write_run(tmp_path, "a1", 1, 0.6, holdout_track="A")                   # track A: mean 0.5
     write_run(tmp_path, "b0", 0, 0.9, holdout_track="B")                   # track B: 0.9
-    cv = cross_validation(load_results(train_dir=tmp_path))
+    cv = cross_validation(load_results(train_dir=tmp_path), epoch="best")
     assert cv["label"] == "cnn-s1" and list(cv["folds"]) == ["A", "B"]
     assert cv["folds"]["A"]["F1@16"] == pytest.approx(0.5) and cv["folds"]["A"]["seeds"] == [0, 1]
     mean, std = cv["overall"]["F1@16"]
@@ -92,3 +100,16 @@ def test_label_names_track_balancing_options(tmp_path):
 def test_label_names_the_players(tmp_path):
     write_run(tmp_path, "a", 0, 0.5, players=["rita", "kenza"])
     assert compare(load_results(train_dir=tmp_path))[0]["label"] == "cnn-s1-kenza+rita"
+
+
+def test_cross_validation_scores_the_final_epoch_by_default(tmp_path):
+    """The best epoch is picked on the held-out track; the final one does not use it."""
+    write_run(tmp_path, "a", 0, 0.8, final_f1=0.6, holdout_track="A")
+    write_run(tmp_path, "b", 0, 0.7, final_f1=0.5, holdout_track="B")
+    results = load_results(train_dir=tmp_path)
+    final, best = cross_validation(results), cross_validation(results, epoch="best")
+    assert final["epoch"] == "final" and final["overall"]["F1@16"][0] == pytest.approx(0.55)
+    assert best["overall"]["F1@16"][0] == pytest.approx(0.75)
+    write_run(tmp_path, "c", 0, 0.7, holdout_track="C")                    # no metrics.jsonl
+    with pytest.raises(ValueError, match="final epoch"):
+        cross_validation(load_results(train_dir=tmp_path))

@@ -6,8 +6,10 @@ Every train and val track that has recorded runs is held out in turn: the model 
 other tracks and is validated on it (scripts/train.py --holdout-track), once per seed. The test
 tracks are never used. Options other than --tag, --seeds and --tracks go to train.py unchanged.
 
-Reports each held-out track (mean over seeds) and the mean ± standard deviation over tracks,
-prints a Markdown table and writes runs/cv/<tag>.md and runs/cv/<tag>.json. Runs are named
+Reports each held-out track (mean over seeds) and the mean ± standard deviation over tracks, at
+the final epoch (the headline: the held-out track is only used for scoring) and at the best epoch
+(picked on the held-out track, so optimistic). Prints both Markdown tables and writes
+runs/cv/<tag>.md and runs/cv/<tag>.json. Runs are named
 cv-<tag>-<track>-s<seed>; finished runs are reused, so an interrupted cross-validation resumes
 where it stopped (delete runs/train/cv-<tag>-* to start over).
 """
@@ -79,13 +81,18 @@ def main() -> None:
     if not names:
         raise SystemExit("no finished run to summarise")
 
-    cv = cross_validation(load_results(names))
-    table = format_cross_validation(cv)
+    results = load_results(names)
+    cv = {epoch: cross_validation(results, epoch=epoch) for epoch in ("final", "best")}
+    report = (f"{cv['final']['label']}, leave-one-track-out\n\n"
+              f"Final epoch (headline: the held-out track is only used for scoring)\n\n"
+              f"{format_cross_validation(cv['final'])}\n\n"
+              f"Best epoch (picked on the held-out track: optimistic)\n\n"
+              f"{format_cross_validation(cv['best'])}\n")
     out_dir = REPO / "runs" / "cv"
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / f"{args.tag}.md").write_text(f"{cv['label']}, leave-one-track-out\n\n{table}\n")
+    (out_dir / f"{args.tag}.md").write_text(report)
     (out_dir / f"{args.tag}.json").write_text(json.dumps(cv, indent=2))
-    print(f"\n{cv['label']}, leave-one-track-out\n\n{table}\n\nsaved {out_dir / args.tag}.md / .json")
+    print(f"\n{report}\nsaved {out_dir / args.tag}.md / .json")
 
 
 if __name__ == "__main__":

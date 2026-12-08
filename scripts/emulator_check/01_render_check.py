@@ -17,7 +17,8 @@ noop = [0] * env.action_space.n
 for t in range(1, 901):
     obs, *_ = env.step(noop)
     if t % 150 == 0:
-        Image.fromarray(obs).resize((obs.shape[1] * 2, obs.shape[0] * 2), Image.NEAREST).save(out / f"frame_{t:04d}.png")
+        big = Image.fromarray(obs).resize((obs.shape[1] * 2, obs.shape[0] * 2), Image.NEAREST)
+        big.save(out / f"frame_{t:04d}.png")
 print("ram size:", len(env.unwrapped.get_ram()))
 print("info:", info)
 env.close()
