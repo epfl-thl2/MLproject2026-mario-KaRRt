@@ -276,6 +276,17 @@ def split_by_track(runs: list[Run], test_tracks) -> tuple[list[Run], list[Run]]:
     return [r for r in runs if r.track not in test_tracks], [r for r in runs if r.track in test_tracks]
 
 
+def split_by_track_lists(runs: list[Run], train_tracks, val_tracks) -> tuple[list[Run], list[Run]]:
+    """(train, val) runs of the given tracks, e.g. the frozen split of ``smk.splits``.
+
+    Runs on any other track (test tracks, tracks outside the split) are left out of both lists.
+    """
+    train_tracks, val_tracks = set(train_tracks), set(val_tracks)
+    if train_tracks & val_tracks:
+        raise ValueError(f"tracks in both train and val: {sorted(train_tracks & val_tracks)}")
+    return [r for r in runs if r.track in train_tracks], [r for r in runs if r.track in val_tracks]
+
+
 # --------------------------------------------------------------------------- statistics
 
 def class_counts(runs: list[Run], key: str = "turn_class_16", mirror: bool = False) -> np.ndarray:

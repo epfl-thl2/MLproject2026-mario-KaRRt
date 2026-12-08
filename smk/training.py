@@ -181,6 +181,7 @@ class TrainConfig:
     mirror_p: float = 0.5
     seed: int = 0
     device: str = "auto"
+    split: str = "tracks"               # "tracks" (frozen split, configs/splits.json) or "runs"
     val_runs: list[str] = field(default_factory=list)
 
 

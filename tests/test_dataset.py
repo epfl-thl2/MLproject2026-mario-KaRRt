@@ -6,7 +6,7 @@ import pytest
 
 from smk.dataset import (HORIZONS, HUD_ROWS, IGNORE, MIRROR_TURN, TURN_CLASSES, Run, black_out_hud,
                          class_counts, class_weights, downsample, find_runs, load_run, mirror_sample,
-                         split_by_run, split_by_track)
+                         split_by_run, split_by_track, split_by_track_lists)
 from smk.track import SURFACE_ROAD
 
 N60, STRIDE, H, W = 400, 4, HUD_ROWS + 8, 16
@@ -170,6 +170,16 @@ def test_splits_keep_runs_whole(data):
     assert len(train) + len(val) == len(runs) and not {r.name for r in train} & {r.name for r in val}
     train, test = split_by_track(runs, ["B"])
     assert {r.track for r in train} == {"A"} and {r.track for r in test} == {"B"}
+
+
+def test_split_by_track_lists_drops_other_tracks(data):
+    raw, labels = data
+    make_run(raw, labels, "r4", state="C.TimeTrial", seed=4)       # e.g. a test track
+    runs = runs_of(data)
+    train, val = split_by_track_lists(runs, ["A"], ["B"])
+    assert [r.name for r in train] == ["r1", "r2"] and [r.name for r in val] == ["r3"]
+    with pytest.raises(ValueError, match="both"):
+        split_by_track_lists(runs, ["A", "B"], ["B"])
 
 
 def test_class_weights():

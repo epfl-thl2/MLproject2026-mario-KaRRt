@@ -62,6 +62,7 @@ Always split whole runs, never frames: neighbouring frames are near-copies and w
 - `split_by_run(runs, val_names=[...])`: the validation runs chosen by name (unknown names raise). Use this to make sure validation contains the hard scenarios (recovery, wrong way, collisions); a random split can put them all in training.
 - `split_by_run(runs, val_fraction, seed)`: random runs, as a fallback.
 - `split_by_track(runs, test_tracks)`: leave-tracks-out, the main generalisation test once more tracks are recorded.
+- `split_by_track_lists(runs, train_tracks, val_tracks)`: the runs of the given train and val tracks, every other track left out. `scripts/train.py` uses it with the frozen split of `smk/splits.py`.
 
 ## 6. Known limitations
 

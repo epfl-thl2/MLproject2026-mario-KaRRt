@@ -5,13 +5,12 @@
 Implements the first baselines of §3 Q4–Q5 of the [technical assessment](01_technical_assessment.md) on the samples of [04_dataset.md](04_dataset.md).
 
 ```bash
-VAL=(20261124-153813 20261124-164733 20261124-183442)
-.venv/bin/python scripts/train.py --model constant --val-runs "${VAL[@]}"
-.venv/bin/python scripts/train.py --model cnn --n-stack 1 --val-runs "${VAL[@]}"
-.venv/bin/python scripts/train.py --model cnn --n-stack 4 --val-runs "${VAL[@]}"
+.venv/bin/python scripts/train.py --model constant
+.venv/bin/python scripts/train.py --model cnn --n-stack 1
+.venv/bin/python scripts/train.py --model cnn --n-stack 4
 ```
 
-These train M0, M1 and M2. Use the array form `VAL=(...)` with `"${VAL[@]}"`: it works in both zsh (the macOS default shell) and bash, whereas zsh does not split a plain string variable into separate names.
+These train M0, M1 and M2 on the train tracks of the frozen split (`configs/splits.json`) and validate on its val tracks; see §3.
 
 ## 1. Models
 
@@ -44,17 +43,24 @@ Each loss uses only the non-masked samples of the batch (`IGNORE` / NaN from the
 
 AdamW (lr 1e-3, weight decay 1e-4), cosine learning-rate schedule, 15 epochs, batch 128, mirror augmentation p = 0.5, seed 0. After every epoch the model is evaluated on the validation runs; the epoch with the best `turn_class_16` macro-F1 is kept. Device: Apple GPU (`mps`) when available, else CUDA, else CPU. All settings are command-line options (`--help`) and saved with each run.
 
-**Validation runs.** Pass them explicitly (`--val-runs`). Current temporary set: 2 clean runs + 1 wrong-way run (the other wrong-way run stays in training). Recovery and pipe-bump runs exist only once each and stay in training until a second run of each is recorded.
+**Validation.** Two modes (`--split`, saved with each run):
+
+- `tracks` (default): train on every run of the train tracks, validate on every run of the val tracks (`smk/splits.py`). This measures generalisation to an unseen track, the main claim of the report. Runs on the test tracks are never loaded, and tracks outside the split (recorded only to build references) are not used.
+- `runs`: validate on chosen runs of the train tracks (`--val-runs`, the array form `VAL=(...)` with `"${VAL[@]}"` works in both zsh and bash). This was the single-track setup on Mario Circuit 1 (2 clean runs + 1 wrong-way run) and stays useful to compare against the held-out-track score.
+
+```bash
+VAL=(20261124-153813 20261124-164733 20261124-183442)
+.venv/bin/python scripts/train.py --model cnn --n-stack 4 --split runs --val-runs "${VAL[@]}"
+```
 
 ## 4. Seeds and comparison
 
 A single training run is noisy (validation macro-F1 can swing by several points between epochs and seeds). To compare models, train each configuration with several seeds and report mean ± standard deviation:
 
 ```bash
-VAL=(20261124-153813 20261124-164733 20261124-183442)
 for seed in 0 1 2; do
-  .venv/bin/python scripts/train.py --model cnn --n-stack 1 --seed $seed --val-runs "${VAL[@]}"
-  .venv/bin/python scripts/train.py --model cnn --n-stack 4 --seed $seed --val-runs "${VAL[@]}"
+  .venv/bin/python scripts/train.py --model cnn --n-stack 1 --seed $seed
+  .venv/bin/python scripts/train.py --model cnn --n-stack 4 --seed $seed
 done
 .venv/bin/python scripts/compare_runs.py --out runs/compare.md
 ```
@@ -82,10 +88,26 @@ checkpoints/<name>/     best.pt  {"model": state_dict, "config": ..., "epoch": .
 
 Default name: `<model>-s<n_stack>-<timestamp>`, e.g. `cnn-s4-20261125-143000`.
 
-## 7. Limitations
+## 7. Results
 
-- One track only: results measure generalisation to new *runs* of Mario Circuit 1, not to new tracks.
-- The best epoch is selected on the validation runs and reported on the same runs, which is slightly optimistic; final results need a separate test set (held-out tracks).
-- The results above use the first label version, where the turn thresholds were the same at every horizon (15° / 60°), so `sharp_left` / `sharp_right` never occurred at 8 tiles on Mario Circuit 1. Since the team decision of Nov 26 the thresholds scale with the horizon (7.5° / 30° at 8 tiles, 15° / 60° at 16, 30° / 120° at 32; see [03_labels.md](03_labels.md)): regenerate the labels (`make_labels.py`) before training again; results with the two label versions are not comparable. Classes absent from a validation set still show `n/a` and are left out of macro-F1.
+Current labels, one seed, best epoch on the validation set.
+
+**Track split**: trained on the 7 training tracks, validated on Ghost Valley 2, a track never seen in training.
+
+| Model | F1@16 | F1@32 | Warning F1 | Angle MAE@16 |
+|---|---|---|---|---|
+| M0 constant | 0.13 | 0.07 | 0.00 | 35.3° |
+| M1 SmallCNN, 1 frame | 0.40 | 0.39 | 0.46 | 29.6° |
+| M2 SmallCNN, 4 frames | 0.38 | 0.38 | 0.46 | 28.2° |
+
+**Seen-track control**: M2 with `--split runs`, validated on 3 held-out runs of Mario Circuit 1, a track that is also in training: F1@16 0.78, F1@32 0.83, warning F1 0.80, angle MAE@16 12.8°.
+
+Reading: the models learn the task on a track they have seen but transfer poorly to a new one (0.78 → 0.40). With only 7 training tracks, the gap comes from the lack of track variety rather than from the architecture. Stacking 4 frames (M2) does not beat a single frame (M1) on the new track; with one seed, differences of about 0.02 are within noise.
+
+## 8. Limitations
+
+- The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; the final numbers come from the test tracks, evaluated once at the end.
+- One validation track (Ghost Valley 2), recorded by one player with clean runs only so far: few wrong-way frames, so the `wrong_way` scores are not meaningful until the planned messy runs are recorded.
+- Label version: the results above use the current labels (thresholds scaled with the horizon, see [03_labels.md](03_labels.md)). The earlier single-track numbers (macro-F1 ≈ 0.81 on Mario Circuit 1) used the first version, with the same 15° / 60° thresholds at every horizon, and are not comparable. The labels will be regenerated (`make_labels.py`) once the line-match fix (#14) is merged, and the table above updated. Classes absent from a validation set show `n/a` and are left out of macro-F1.
 - Loss weights, width and epochs are first choices, not tuned.
 - GPU kernels (mps / cuda) are not bit-for-bit deterministic; small run-to-run differences are expected.
