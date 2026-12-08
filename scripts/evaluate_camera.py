@@ -14,25 +14,22 @@ import torch
 from torch.utils.data import DataLoader
 
 from smk.dataset import REPO, SMKDataset
-from smk.models import build_model
 from smk.results import METRICS
-from smk.training import TrainConfig, evaluate, load_split, pick_device
+from smk.training import evaluate, load_checkpoint, load_split, pick_device
 
 CKPT_DIR = REPO / "checkpoints"
 
 
 def evaluate_run(name: str, camera_p: float, seed: int, device: torch.device) -> dict:
-    ckpt = torch.load(CKPT_DIR / name / "best.pt", map_location="cpu", weights_only=True)
-    cfg = TrainConfig(**ckpt["config"])
-    if cfg.model == "constant":
-        raise SystemExit(f"{name}: the constant baseline ignores the image, nothing to test")
-    model = build_model(cfg, pretrained=False)
-    model.load_state_dict(ckpt["model"])
-    model.to(device).eval()
+    try:
+        model, cfg, heads = load_checkpoint(CKPT_DIR / name / "best.pt")
+    except ValueError as err:
+        raise SystemExit(f"{name}: {err}") from err
+    model.to(device)
     _, val_runs = load_split(cfg)
     loader = DataLoader(SMKDataset(val_runs, cfg.n_stack, camera_p=camera_p), batch_size=256)
     torch.manual_seed(seed)                       # repeatable degradations
-    return evaluate(model, loader, device)
+    return evaluate(model, loader, device, heads)
 
 
 def main() -> None:

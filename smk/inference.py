@@ -21,8 +21,8 @@ import torch
 
 from smk.dataset import DEFAULT_FACTOR, black_out_hud, downsample
 from smk.guidance import Perception
-from smk.models import HEADS, Head, build_model
-from smk.training import TrainConfig, pick_device
+from smk.models import build_model, head_layout, heads_from_layout
+from smk.training import TrainConfig, checkpoint_heads, pick_device
 
 SCREEN_TOP = 112             # rows kept from the 224-row screen (rerender.py crop_top)
 FORMAT = "smk-model-v1"      # bump if the export file layout changes
@@ -36,18 +36,18 @@ def preprocess(obs: np.ndarray, factor: int = DEFAULT_FACTOR) -> np.ndarray:
     return downsample(black_out_hud(top[None]), factor)[0]
 
 
-def export(checkpoint: Path, out: Path, metrics: dict | None = None, heads=HEADS,
-           factor: int = DEFAULT_FACTOR) -> Path:
+def export(checkpoint: Path, out: Path, metrics: dict | None = None, factor: int = DEFAULT_FACTOR) -> Path:
     """Write a self-contained model file: weights + training config + head layout + metrics.
 
-    ``heads`` and ``factor`` must be the ones the model was trained with; the Predictor rebuilds
-    the model and its preprocessing from the file, not from the current code."""
+    The heads come from the checkpoint and ``factor`` must be the pooling the model was trained
+    with: the Predictor rebuilds the model and its preprocessing from the file, not from the
+    current code."""
     ckpt = torch.load(checkpoint, map_location="cpu", weights_only=True)
     cfg = TrainConfig(**ckpt["config"])
     if cfg.model == "constant":
         raise ValueError("the constant baseline (M0) is a reference, not a model to deploy")
     torch.save({"format": FORMAT, "config": ckpt["config"], "model": ckpt["model"], "epoch": ckpt["epoch"],
-                "heads": [(h.name, h.kind, h.n_classes) for h in heads],
+                "heads": head_layout(checkpoint_heads(ckpt)),
                 "preprocess": {"screen_top": SCREEN_TOP, "factor": factor, "hud_masked": True,
                                "rate_hz": 15},
                 "val_metrics": metrics or {}}, out)
@@ -65,7 +65,7 @@ class Predictor:
         self.device = pick_device(device)
         # heads and preprocessing as stored in the file: files exported before a head is added
         # to HEADS still load, and a model trained at another pooling factor gets its own input
-        heads = tuple(Head(name, kind, n_classes) for name, kind, n_classes in data["heads"])
+        heads = heads_from_layout(data["heads"])
         self.factor = data["preprocess"]["factor"]
         self.model = build_model(self.config, pretrained=False, heads=heads)    # weights from the file
         self.model.load_state_dict(data["model"])

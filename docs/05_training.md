@@ -39,6 +39,7 @@ One shared encoder, one linear head per target (assessment §3 Q5):
 | `turn_warning` | binary | BCE | – (~37 % positives) | 1 | main |
 | `wrong_way` | binary | BCE | `pos_weight` | 0.5 | secondary |
 | `road_margin` | tiles | smooth L1 | – | 0.2 | secondary |
+| `steer_to_line_8` | angle (rad, + = right) to the line 8 tiles ahead | smooth L1 | – | 1 | guidance corrections (`NUDGE` / `BACK`); not trained on wrong-way frames, where the bearing is ~180° and its sign arbitrary |
 | `act_steer` | 3 classes | cross-entropy | class weights | 0.2 | auxiliary (behaviour cloning) |
 
 **Balancing** (`Head.balanced`, `make_balancing`): class heads get inverse-frequency class weights computed on the training runs (mirror-aware when mirroring is on); binary heads get `pos_weight = negatives / positives`, capped at 20. Without it the rare wrong-way frames (~3 % of training) were mostly predicted as "not wrong way" (recall ~10 % in the first runs).
@@ -99,6 +100,7 @@ Options other than `--tag`, `--seeds` and `--tracks` go to `train.py`. Output: a
 |---|---|
 | turn classes | accuracy, **macro-F1** (mean F1 over the classes present in the validation data, so rare classes count as much as frequent ones), per-class precision / recall / F1, confusion matrix |
 | turn angle | mean absolute error (degrees) |
+| steering to the line (`steer_to_line_8`) | mean absolute error (degrees); **side accuracy**: share of frames where the predicted sign is right, among frames where the line is more than 5° to one side (what the guidance's `steer_side` uses); **side accuracy (guided)**: the same on the frames where the guidance actually says it (off the road or within 1 tile of the edge, or more than 25° off the line), the number that predicts the closed loop |
 | warning, wrong way | precision, recall, F1 of the positive class |
 | steering | accuracy, macro-F1 |
 
@@ -109,7 +111,7 @@ All metrics are computed with `sklearn.metrics`, always with the explicit class 
 ```
 runs/train/<name>/      config.json, metrics.jsonl (one line per epoch), summary.json (best epoch),
                         confusion_turn_class_{8,16,32}.png (row-normalised)
-checkpoints/<name>/     best.pt  {"model": state_dict, "config": ..., "epoch": ...}
+checkpoints/<name>/     best.pt  {"model": state_dict, "config": ..., "epoch": ..., "heads": layout}
 ```
 
 Default name: `<model>-s<n_stack>[-cam]-<timestamp>`, e.g. `cnn-s4-20261125-143000` (`<model>` is the encoder name for M4, `-cam` marks camera augmentation).
@@ -129,7 +131,7 @@ perception = predictor.perception(obs, t)     # every 4th emulator frame (15 Hz)
 message = policy.step(perception)             # smk.guidance.GuidancePolicy
 ```
 
-`Predictor` rebuilds the model from the heads and pooling factor stored in the file, not from the current code, so files exported before a head is added still load. It keeps the frame history and applies the training preprocessing (top half of the screen, HUD blacked out, average pooling by the stored factor, 2× by default). `perception()` fills the turn classes, warning and wrong-way probabilities and road margin, and `steer_angle` / `steer_side` once the model has a `steer_to_line_8` head; `moving` comes from the caller, and the fields the model does not predict (`next_turn_*`, and the steering fields until that head exists) keep their defaults. Call `reset()` at the start of a race.
+`Predictor` rebuilds the model from the heads and pooling factor stored in the file, not from the current code, so files exported before a head is added still load. It keeps the frame history and applies the training preprocessing (top half of the screen, HUD blacked out, average pooling by the stored factor, 2× by default). `perception()` fills the turn classes, warning and wrong-way probabilities and road margin, and `steer_angle` / `steer_side` from the `steer_to_line_8` head (models trained before Dec 8 have none, so they give no corrections); `moving` comes from the caller, and the fields the model does not predict (`next_turn_*`) keep their defaults. Call `reset()` at the start of a race.
 
 ## 8. Results
 
