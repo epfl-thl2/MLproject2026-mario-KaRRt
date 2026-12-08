@@ -31,6 +31,7 @@ METRICS = [
     ("steer acc", "act_steer", "accuracy"),
     ("MAE steer (deg)", "steer_to_line_8", "mae_deg"),
     ("steer side acc", "steer_to_line_8", "side_acc"),
+    ("steer side acc (guided)", "steer_to_line_8", "side_acc_guided"),
 ]
 
 

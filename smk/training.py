@@ -24,6 +24,7 @@ from torch.utils.data import DataLoader, WeightedRandomSampler
 from smk import splits
 from smk.dataset import (BOT_PLAYER, IGNORE, REPO, Run, RunFiles, SMKDataset, cap_runs_per_track, class_weights,
                          find_runs, load_runs, split_by_run, split_by_track_lists, track_frame_weights)
+from smk.guidance import CORRECT_ANGLE, EDGE_MARGIN
 from smk.models import HEADS, MAIN_HEAD, Head, build_model, head_layout, heads_from_layout, heads_in_state_dict
 
 log = logging.getLogger(__name__)
@@ -157,6 +158,12 @@ def side_accuracy(pred: np.ndarray, true: np.ndarray, deadband: float = SIDE_DEA
     return float(np.mean(np.sign(pred[clear]) == np.sign(true[clear]))) if clear.any() else float("nan")
 
 
+def guidance_uses_side(bearing: np.ndarray, road_margin: np.ndarray) -> np.ndarray:
+    """Frames where the guidance turns ``steer_side`` into a message: off the road or near the edge
+    (``BACK`` / ``NUDGE``) or heading more than ``CORRECT_ANGLE`` away from the line (``NUDGE``)."""
+    return (road_margin < EDGE_MARGIN) | (np.abs(bearing) > CORRECT_ANGLE)        # NaN compares False
+
+
 def evaluate(model: nn.Module, loader: DataLoader, device: torch.device, heads=HEADS) -> dict:
     """Validation metrics for every head (masked targets excluded)."""
     preds, trues = predict(model, loader, device, heads)
@@ -177,6 +184,9 @@ def evaluate(model: nn.Module, loader: DataLoader, device: torch.device, heads=H
                 metrics[h.name]["mae_deg"] = float(np.degrees(mae))
             if h.name.startswith("steer_to_line"):
                 metrics[h.name]["side_acc"] = side_accuracy(p[keep], t[keep])
+                if "road_margin" in trues:            # the side where the copilot actually says it
+                    used = keep & guidance_uses_side(t, trues["road_margin"])
+                    metrics[h.name]["side_acc_guided"] = side_accuracy(p[used], t[used], deadband=0.0)
     return metrics
 
 
