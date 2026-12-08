@@ -19,7 +19,7 @@
 | `warning_p` | P(turn starts in 1–3 s) | sigmoid(`turn_warning`) | 0/1 label |
 | `wrong_way_p` | P(wrong way) | sigmoid(`wrong_way`) | 0/1 label |
 | `road_margin` | tiles to the road edge (< 0 off road) | `road_margin` head | RAM labels |
-| `steer_side`, `steer_angle` | which way / how far (rad, + right) to turn to point at the line 8 tiles ahead | **new head needed: `steer_to_line_8`** (regression) | `steer_to_line_8` |
+| `steer_side`, `steer_angle` | which way / how far (rad, + right) to turn to point at the line 8 tiles ahead | `steer_to_line_8` head (regression, since Dec 8) | `steer_to_line_8` |
 | `next_turn_dir`, `next_turn_angle` | direction / total angle of the next turn | **optional new heads** (`next_turn_dir` class, `next_turn_angle` regression); 0 = unknown | labels |
 | `moving` | kart is moving (no turn messages during the countdown) | **live loop**: e.g. frame difference | speed > 2 tiles/s |
 
