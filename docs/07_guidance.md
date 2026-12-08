@@ -70,28 +70,28 @@ It is a deliberately simple, explicit model — the point is a repeatable, objec
 
 Test tracks are refused unless `--final`. Metrics: progress along the line (laps, signed, unwrapped), laps completed, off-road and wrong-way fraction of moving time, messages per minute, token mix.
 
-## 5. First results (Dec 2, oracle perception, speech)
+## 5. First results (oracle perception, speech; re-run Dec 6)
 
 | Track | Split | No guidance | Oracle guidance (3 seeds) | Off-road | Wrong way | Msgs/min | Sighted autopilot |
 |---|---|---|---|---|---|---|---|
-| Mario Circuit 1 | train | 0.07 | 0.41 ± 0.14 (0/3 finish a lap) | 90 % | 31 % | 44 | 2.57 |
-| Donut Plains 1 | train | 0.14 | 0.64 ± 0.25 (0/3) | 83 % | 19 % | 45 | 1.91 |
+| Mario Circuit 1 | train | 0.07 | 0.61 ± 0.16 (0/3 finish a lap) | 90 % | 23 % | 45 | 2.57 |
+| Donut Plains 1 | train | 0.14 | 0.79 ± 0.43 (0/3) | 79 % | 23 % | 44 | 1.91 |
 | Ghost Valley 1 | train | 1.45 | 1.38 ± 0.07 (3/3) | 10 % | 3 % | 42 | 4.09 |
-| Choco Island 1 | train | 0.17 | 0.90 ± 0.19 (1/3) | 84 % | 32 % | 48 | 5.11 |
+| Choco Island 1 | train | 0.17 | 0.87 ± 0.37 (1/3) | 84 % | 29 % | 49 | 5.11 |
 | Bowser Castle 2 | train | 0.22 | 0.69 ± 0.04 (0/3) | 4 % | 0 % | 54 | 0.59 |
-| Ghost Valley 2 | val | 1.14 | 1.35 ± 0.20 (3/3) | 11 % | 10 % | 45 | 2.52 |
-| Bowser Castle 1 | train | 0.14 | 0.74 ± 0.14 (0/3) | 5 % | 7 % | 55 | 1.84 |
-| Bowser Castle 3 | train | 0.05 | 0.93 ± 0.09 (1/3) | 5 % | 0 % | 54 | 1.21 |
+| Ghost Valley 2 | val | 1.13 | 1.34 ± 0.21 (3/3) | 10 % | 13 % | 45 | 2.52 |
+| Bowser Castle 1 | train | 0.14 | 0.80 ± 0.06 (0/3) | 5 % | 7 % | 56 | 1.84 |
+| Bowser Castle 3 | train | 0.05 | 0.93 ± 0.09 (1/3) | 5 % | 0 % | 55 | 1.21 |
 
-*Progress in laps along the reference line in 90 s (negative = net backwards). Mean ± std over seeds. Oracle numbers are with the wrong-way rule of section 1 (re-run Dec 2); before it, the mean over the 8 tracks was 0.77 laps instead of 0.88 — Choco Island 1 improved most (−0.23 → 0.90), Mario Circuit 1 got worse (0.72 → 0.41, high seed variance before).*
+*Progress in laps along the reference line in 90 s (negative = net backwards). Mean ± std over seeds. Oracle numbers are with the wrong-way rule of section 1 (re-run Dec 2); before it, the mean over the 8 tracks was 0.77 laps instead of 0.88 — Choco Island 1 improved most (−0.23 → 0.90), Mario Circuit 1 got worse (0.72 → 0.41, high seed variance before). Re-run Dec 6 after the projection fix (docs/03_labels.md): the match onto the line no longer snaps by up to 30 tiles when the kart is far from it; mean 0.88 → 0.92 laps, Mario Circuit 1 0.41 → 0.61, other tracks within seed noise.*
 
 **What this shows**
 
-1. **Guidance helps on open tracks** (Mario Circuit 1: 0.07 → 0.41 laps; Donut Plains 1: 0.14 → 0.64; Choco Island 1: 0.17 → 0.90), but the driver is still off road most of the time and rarely completes a lap.
+1. **Guidance helps on open tracks** (Mario Circuit 1: 0.07 → 0.61 laps; Donut Plains 1: 0.14 → 0.79; Choco Island 1: 0.17 → 0.87), but the driver is still off road most of the time and rarely completes a lap.
 2. **On Ghost Valley it adds little**: the walls steer a kart that just holds the accelerator (no guidance already completes a lap). Bowser Castle is walled too, but guidance still helps there (point 5).
 3. **Latency mattered during development.** Speech + reaction ≈ 1.3 s ≈ 26 tiles at full speed — longer than many turns. Moving `NOW` from the 8- to the 32-tile horizon, shortening phrases ("Left!") and adding heading corrections each helped. Lowering throttle by pulsing the accelerator made things worse (the kart barely moves). But cutting the audio to ~0.1 s tones did **not** improve progress further (section 7): with the current driver model, latency is no longer the limiting factor.
-4. **The copilot talks too much**: ~50 messages/min, **78 % of them corrections** (`NUDGE` / `BACK`). Fine for a simulated driver, too much for a person.
-5. **Bowser Castle 1 and 3** (references from Kenza's laps, run Dec 2): guidance helps clearly (0.14 → 0.74 and 0.05 → 0.93 laps), as on Bowser Castle 2 (0.22 → 0.69): the Bowser Castle walls do not steer the kart around its corners. But the driver still does not finish a lap in 90 s except once; for comparison Kenza drives these tracks at ~25–35 s per lap (~3 laps in 90 s). The message mix is even more correction-heavy (85–88 % `NUDGE` / `BACK`), and on Bowser Castle 1 the driver sometimes turns the wrong way for a while (7 % of moving time).
+4. **The copilot talks too much**: ~50 messages/min, **62–92 % of them corrections** (`NUDGE` / `BACK`, depending on the track). Fine for a simulated driver, too much for a person.
+5. **Bowser Castle 1 and 3** (references from Kenza's laps, run Dec 2): guidance helps clearly (0.14 → 0.80 and 0.05 → 0.93 laps), as on Bowser Castle 2 (0.22 → 0.69): the Bowser Castle walls do not steer the kart around its corners. But the driver still does not finish a lap in 90 s except once; for comparison Kenza drives these tracks at ~25–35 s per lap (~3 laps in 90 s). The message mix is even more correction-heavy (84–92 % `NUDGE` / `BACK`), and on Bowser Castle 1 the driver sometimes turns the wrong way for a while (7 % of moving time).
 
 **Caveats:** one simulated driver model; 3 seeds; 90 s; the autopilot ceiling itself fails on Bowser Castle 2. These are development numbers on train/val tracks, not final results.
 
@@ -103,7 +103,7 @@ Test tracks are refused unless `--final`. Metrics: progress along the line (laps
 - **Requests**: Rita — `steer_to_line_8` head (+ optionally `next_turn_dir` / `next_turn_angle`); Rihab — `moving` flag from frames, measured TTS durations, tone cues from `TONE_SPEC` (tones on their own channel, mixed over speech).
 - Fewer messages: tune cooldowns/thresholds against messages/min, with lap completion as the constraint.
 
-## 7. Stereo tone cues (Dec 2)
+## 7. Stereo tone cues (Dec 2, re-run Dec 6)
 
 **Question.** Does replacing spoken steering instructions by short stereo tones (left ear = steer left) help, as proposed in section 6?
 
@@ -118,24 +118,24 @@ Test tracks are refused unless `--final`. Metrics: progress along the line (laps
 
 | Track | Speech | Tones | Tones, fast reaction | Tones, `NOW` at 16 tiles |
 |---|---|---|---|---|
-| Mario Circuit 1 | 0.41 | 0.74 | 0.64 | 0.85 |
-| Donut Plains 1 | 0.64 | 0.62 | 0.56 | 0.74 |
+| Mario Circuit 1 | 0.61 | 1.05 | 0.75 | 0.74 |
+| Donut Plains 1 | 0.79 | 0.78 | 0.62 | 0.90 |
 | Ghost Valley 1 | 1.38 | 1.72 | 1.65 | 1.71 |
-| Choco Island 1 | 0.90 | 0.70 | 0.82 | −0.43 |
-| Bowser Castle 1 | 0.74 | 0.65 | 0.65 | 0.53 |
-| Bowser Castle 2 | 0.69 | 0.54 | 0.72 | 0.80 |
-| Bowser Castle 3 | 0.93 | 1.04 | 0.94 | 0.99 |
-| Ghost Valley 2 (val) | 1.35 | 1.34 | 1.36 | 1.38 |
-| **Mean** | **0.88** | **0.92** | **0.92** | **0.82** |
-| Runs finishing a lap | 8 / 24 | 9 / 24 | 9 / 24 | 8 / 24 |
-| Spoken messages / min | 42–55 | 11–17 | 8–14 | 10–20 |
-| All cues / min | 42–55 | 51–66 | 50–74 | 58–83 |
+| Choco Island 1 | 0.87 | 0.65 | 0.66 | 0.06 |
+| Bowser Castle 1 | 0.80 | 0.81 | 0.62 | 0.80 |
+| Bowser Castle 2 | 0.69 | 0.84 | 0.63 | 0.84 |
+| Bowser Castle 3 | 0.93 | 1.04 | 0.94 | 1.03 |
+| Ghost Valley 2 (val) | 1.34 | 1.31 | 1.26 | 1.26 |
+| **Mean** | **0.92** | **1.02** | **0.89** | **0.92** |
+| Runs finishing a lap | 8 / 24 | 11 / 24 | 8 / 24 | 7 / 24 |
+| Spoken messages / min | 42–56 | 9–17 | 8–13 | 11–19 |
+| All cues / min | 42–56 | 50–74 | 50–70 | 59–83 |
 
 **Findings**
 
-1. **No measurable effect on driving.** Mean progress 0.88 (speech) vs 0.92 (tones), well inside the seed-to-seed spread (std 0.1–0.25 laps per track); track by track it goes both ways. A faster tone reaction or a later `NOW` trigger does not change that. So in this simulator latency is not what limits the driver any more — the driver's crude execution is (still 80–90 % off road on open tracks, fixed-length turn holds).
-2. **4× less talking.** Spoken messages drop from ~48 to ~12 per minute at the same driving quality. This addresses finding 4 of section 5 ("the copilot talks too much") and is the main argument for tones in the live demo.
-3. **More cues overall, and more wrong-way time on some tracks** (e.g. Bowser Castle 2: 0 % → 20 %, Donut Plains 1: 19 % → 32 %): corrections are no longer slowed down by speech, so the driver receives more of them.
+1. **No measurable effect on driving.** Mean progress 0.92 (speech) vs 1.02 (tones), inside the seed-to-seed spread (std up to 0.4 laps per track); track by track it goes both ways, and the fast-reaction variant (0.89) does not follow the same direction. A faster tone reaction or a later `NOW` trigger does not change that. So in this simulator latency is not what limits the driver any more — the driver's crude execution is (still 80–90 % off road on open tracks, fixed-length turn holds).
+2. **4× less talking.** Spoken messages drop from ~49 to ~11 per minute at the same driving quality. This addresses finding 4 of section 5 ("the copilot talks too much") and is the main argument for tones in the live demo.
+3. **More cues overall** (50–74 vs 42–56 per minute): corrections are no longer slowed down by speech, so the driver receives more of them. The extra wrong-way time with tones reported on Dec 2 (Bowser Castle 2: 0 % → 20 %) was mostly the line match snapping (fixed Dec 6): now 0 % → 2 %, and 12 % (speech) vs 13 % (tones) wrong-way time on average.
 4. **The first tone run exposed a policy bug.** Tones played over "Wrong way! Turn around." and the contradicting `NUDGE` cancelled the U-turn (13 wrong-way warnings vs 3 on Bowser Castle 1). Two fixes: tones never play over a more urgent spoken message, and no corrections while driving the wrong way (both modes; section 1). All numbers above are after the fixes.
 
 **Caveats.** The driver model treats a tone exactly like the corresponding word; real players may confuse or miss tones, or need training. Reaction times are assumptions. 3 seeds per track is small. This is a test of the guidance *logic* with faster cues, not evidence about blind players.

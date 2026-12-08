@@ -22,8 +22,9 @@ HORIZONS = (8, 16, 32)               # look-ahead distances along the line (tile
 TURN_RATE = np.deg2rad(15) / 16      # rad per tile: below this average rate = straight
 SHARP_RATE = np.deg2rad(60) / 16     # rad per tile: at or above = sharp
 WARN_WINDOW = (1.0, 3.0)             # seconds: "turn coming" target window
-PROJ_WINDOW = 30.0                   # tiles: continuity window for projection onto the line
-PROJ_JUMP_MARGIN = 4.0               # tiles: take a far match only if it is this much closer
+PROJ_SLACK = 1.0                     # tiles per frame the line match may move beyond the kart's own step
+PROJ_TELEPORT = 2.0                  # tiles in one frame (full speed ~0.35): a respawn, search the whole loop
+PROJ_JUMP_MARGIN = 8.0               # tiles: otherwise take a far match only if it is this much closer
 SPEED_SMOOTH = 15                    # frames
 MAX_TIME = 99.0
 
@@ -51,16 +52,22 @@ def turn_class(delta, horizon=16):
     return cls
 
 
-def project_point(ref, p, prev=None):
-    """Index of the reference point matching position p (tiles), given the previous match
-    (continuity: stay within PROJ_WINDOW unless a far point is PROJ_JUMP_MARGIN closer)."""
+def project_point(ref, p, prev=None, step=0.0):
+    """Index of the reference point matching position p (tiles), given the previous match and
+    ``step``, how far the kart moved since then (tiles).
+
+    Continuity: the match moves along the line by at most ``step + PROJ_SLACK``. Far from the
+    line (Bowser Castle's wide rooms) several line points are almost equally close, and a plain
+    nearest-point search flips between them by up to 30 tiles while the kart barely moves. The
+    whole loop is searched only after a teleport (respawn) or when a far point is
+    PROJ_JUMP_MARGIN closer than the local match."""
     d = np.hypot(*(ref.xy - p).T)
     g = int(np.argmin(d))
-    if prev is None:
+    if prev is None or step > PROJ_TELEPORT:
         return g
     L = ref.length
     ds = np.abs((ref.s - ref.s[prev] + L / 2) % L - L / 2)
-    local = np.flatnonzero(ds <= PROJ_WINDOW)
+    local = np.flatnonzero(ds <= step + PROJ_SLACK)
     loc = int(local[np.argmin(d[local])])
     return g if d[g] < d[loc] - PROJ_JUMP_MARGIN else loc
 
@@ -70,8 +77,9 @@ def project(ref, xy):
     Returns arc length s (N,) in [0, L) and index of the matched line point."""
     idx_out = np.empty(len(xy), dtype=int)
     prev = None
+    steps = np.r_[0.0, np.hypot(*np.diff(xy, axis=0).T)]
     for t, p in enumerate(xy):
-        prev = idx_out[t] = project_point(ref, p, prev)
+        prev = idx_out[t] = project_point(ref, p, prev, steps[t])
     return ref.s[idx_out], idx_out
 
 
@@ -98,7 +106,7 @@ def next_turn(ref, s):
     direction = np.zeros(len(s), dtype=np.int8)
     angle = np.zeros(len(s))
     inside = np.zeros(len(s), dtype=bool)
-    for (a, b, sgn, ang), a_m, b_m in zip(ref.turns, starts, ends):
+    for (a, b, sgn, ang), a_m, _b_m in zip(ref.turns, starts, ends):
         span = (b - a)
         into = (s - a_m) % L
         in_turn = into <= span

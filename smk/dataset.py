@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -54,6 +55,7 @@ STEER_CLASSES = ["left", "none", "right"]       # act_steer -1 / 0 / +1 -> 0 / 1
 
 IGNORE = -100                                   # torch.nn.CrossEntropyLoss default ignore_index
 DEFAULT_STRIDE = 4                              # 60 Hz / 4 = 15 Hz
+BOT_PLAYER = "bot"                              # data/raw/bot/: autopilot runs, training only
 DEFAULT_FACTOR = 2                              # 112 x 256 -> 56 x 128
 DEFAULT_MAX_OFFSET = 10.0                       # tiles
 HUD_ROWS = 24          # full-resolution rows 0-23: lap counter + timer (rows 4-22, columns 146-240).
@@ -276,20 +278,60 @@ def split_by_track(runs: list[Run], test_tracks) -> tuple[list[Run], list[Run]]:
     return [r for r in runs if r.track not in test_tracks], [r for r in runs if r.track in test_tracks]
 
 
+def cap_runs_per_track(runs: list[Run], max_runs: int, seed: int = 0) -> list[Run]:
+    """At most ``max_runs`` runs per track (a random subset drawn with ``seed`` where a track has
+    more), in the original order. Used on the training runs so one heavily recorded track does not
+    dominate; validation runs are never capped."""
+    if max_runs < 1:
+        raise ValueError("max_runs must be >= 1")
+    rng = np.random.default_rng(seed)
+    keep = set()
+    for track in sorted({r.track for r in runs}):
+        ids = [i for i, r in enumerate(runs) if r.track == track]
+        keep.update(ids if len(ids) <= max_runs else rng.choice(ids, max_runs, replace=False).tolist())
+    return [r for i, r in enumerate(runs) if i in keep]
+
+
+def split_by_track_lists(runs: list[Run], train_tracks, val_tracks) -> tuple[list[Run], list[Run]]:
+    """(train, val) runs of the given tracks, e.g. the frozen split of ``smk.splits``.
+
+    Runs on any other track (test tracks, tracks outside the split) are left out of both lists.
+    """
+    train_tracks, val_tracks = set(train_tracks), set(val_tracks)
+    if train_tracks & val_tracks:
+        raise ValueError(f"tracks in both train and val: {sorted(train_tracks & val_tracks)}")
+    return [r for r in runs if r.track in train_tracks], [r for r in runs if r.track in val_tracks]
+
+
 # --------------------------------------------------------------------------- statistics
 
-def class_counts(runs: list[Run], key: str = "turn_class_16", mirror: bool = False) -> np.ndarray:
+def track_frame_weights(runs: list[Run]) -> list[float]:
+    """Weight of each valid frame of each run so that every track has the same total weight:
+    1 / (valid frames on the run's track). This is the distribution ``--balance-tracks`` samples."""
+    frames_per_track = Counter()
+    for r in runs:
+        frames_per_track[r.track] += len(r)
+    return [1.0 / max(frames_per_track[r.track], 1) for r in runs]
+
+
+def class_counts(runs: list[Run], key: str = "turn_class_16", mirror: bool = False,
+                 balance_tracks: bool = False) -> np.ndarray:
     """Counts per class of a class target over valid frames; ``mirror`` = expected counts under
-    mirror augmentation with p = 0.5."""
+    mirror augmentation with p = 0.5; ``balance_tracks`` = counts under track-balanced sampling
+    (every track weighs the same, see ``track_frame_weights``)."""
     perm = CLASS_TARGETS[key]
+    run_weights = track_frame_weights(runs) if balance_tracks else [1.0] * len(runs)
     y = np.concatenate([r.targets[key][r.valid] for r in runs])
-    counts = np.bincount(y[y != IGNORE], minlength=len(perm)).astype(float)
+    w = np.concatenate([np.full(len(r), weight) for r, weight in zip(runs, run_weights)])
+    keep = y != IGNORE
+    counts = np.bincount(y[keep], weights=w[keep], minlength=len(perm)).astype(float)
     return 0.5 * (counts + counts[perm]) if mirror else counts
 
 
-def class_weights(runs: list[Run], key: str = "turn_class_16", mirror: bool = False) -> np.ndarray:
+def class_weights(runs: list[Run], key: str = "turn_class_16", mirror: bool = False,
+                  balance_tracks: bool = False) -> np.ndarray:
     """Inverse-frequency class weights with mean 1 over present classes (absent classes get 0)."""
-    counts = class_counts(runs, key, mirror)
+    counts = class_counts(runs, key, mirror, balance_tracks)
     weights = np.where(counts > 0, counts.sum() / np.maximum(counts, 1), 0.0)
     return weights / weights[counts > 0].mean()
 
@@ -340,15 +382,17 @@ class SMKDataset(Dataset):
 
     Item ``k`` is ``(x, y)``: ``x`` a float tensor (n_stack * 3, H, W) in [0, 1] (oldest frame
     first, consecutive frames of the same run, the first frame repeated at the run start) and
-    ``y`` a dict of 0-d tensors named as in ``Run.targets``.
+    ``y`` a dict of 0-d tensors named as in ``Run.targets``. ``mirror_p``: probability of a
+    left-right flip (targets adapted); ``camera_p``: probability of the synthetic camera
+    degradation of ``smk.augment`` (training only).
     """
 
-    def __init__(self, runs: list[Run], n_stack: int = 1, mirror_p: float = 0.0):
+    def __init__(self, runs: list[Run], n_stack: int = 1, mirror_p: float = 0.0, camera_p: float = 0.0):
         if torch is None:
             raise ImportError("SMKDataset needs PyTorch (see requirements.txt)")
-        if n_stack < 1 or not 0.0 <= mirror_p <= 1.0:
-            raise ValueError("n_stack must be >= 1 and mirror_p in [0, 1]")
-        self.runs, self.n_stack, self.mirror_p = runs, n_stack, mirror_p
+        if n_stack < 1 or not 0.0 <= mirror_p <= 1.0 or not 0.0 <= camera_p <= 1.0:
+            raise ValueError("n_stack must be >= 1, mirror_p and camera_p in [0, 1]")
+        self.runs, self.n_stack, self.mirror_p, self.camera_p = runs, n_stack, mirror_p, camera_p
         self.index = np.array([(ri, i) for ri, run in enumerate(runs) for i in np.flatnonzero(run.valid)],
                               dtype=np.int64).reshape(-1, 2)
 
@@ -363,6 +407,9 @@ class SMKDataset(Dataset):
         # torch RNG (not numpy) so DataLoader workers draw independent flips
         if self.mirror_p > 0 and torch.rand(()) < self.mirror_p:
             frames, y = mirror_sample(frames, y)
-        x = torch.from_numpy(np.ascontiguousarray(frames)).permute(0, 3, 1, 2)
-        x = x.reshape(-1, *x.shape[2:]).float().div_(255.0)
+        x = torch.from_numpy(np.ascontiguousarray(frames)).permute(0, 3, 1, 2).float().div_(255.0)
+        if self.camera_p > 0 and torch.rand(()) < self.camera_p:
+            from smk.augment import camera_degrade     # needs torchvision, only when used
+            x = camera_degrade(x)
+        x = x.reshape(-1, *x.shape[2:])
         return x, {name: torch.as_tensor(v) for name, v in y.items()}

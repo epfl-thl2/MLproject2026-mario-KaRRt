@@ -76,6 +76,7 @@ def test_driver_reacts_only_after_speech_and_reaction():
 
 
 def test_oracle_matches_offline_labels(tmp_path):
+    pytest.importorskip("stable_retro")              # emulator test: skipped without stable-retro (CI)
     from smk.autopilot import Autopilot
     from smk.env import GAME_DIR, RAM_VARS, action, make_env, physics_map
     from smk.labels import HORIZONS, compute_labels

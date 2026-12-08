@@ -10,8 +10,8 @@ from collections import deque
 import numpy as np
 
 from smk.guidance import Perception
-from smk.labels import (HORIZONS, MAX_TIME, SPEED_SMOOTH, WARN_WINDOW, bearing_to_line, next_turn,
-                        project_point, turn_class)
+from smk.labels import (HORIZONS, MAX_TIME, PROJ_TELEPORT, SPEED_SMOOTH, WARN_WINDOW, bearing_to_line,
+                        next_turn, project_point, turn_class)
 from smk.track import POS_PER_TILE, heading_from_direction, sample, signed_road_margin_map, wrap_angle
 
 
@@ -29,12 +29,13 @@ class OracleLabeler:
     def update(self, info):
         """Feed one frame of RAM info; returns a dict of labels for this frame."""
         xy = np.array([info["kart_x"], info["kart_y"]], float) / POS_PER_TILE
+        step = 0.0
         if self.prev_xy is not None:
             step = float(np.hypot(*(xy - self.prev_xy)))
-            self.steps.append(step if step <= 2 else 0.0)  # ignore respawn jumps
+            self.steps.append(step if step <= PROJ_TELEPORT else 0.0)  # ignore respawn jumps
         self.prev_xy = xy
         ref = self.ref
-        self.prev_idx = k = project_point(ref, xy, self.prev_idx)
+        self.prev_idx = k = project_point(ref, xy, self.prev_idx, step)
         s = ref.s[k]
         if self._prev_s is not None:
             ds = (s - self._prev_s + ref.length / 2) % ref.length - ref.length / 2

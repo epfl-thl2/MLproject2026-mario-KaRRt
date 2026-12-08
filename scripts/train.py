@@ -1,12 +1,21 @@
 """Train and evaluate a model on the recorded runs.
 
-    VAL=(20261124-153813 20261124-164733 20261124-183442)
-    .venv/bin/python scripts/train.py --model constant --val-runs "${VAL[@]}"
-    .venv/bin/python scripts/train.py --model cnn --n-stack 1 --val-runs "${VAL[@]}"
-    .venv/bin/python scripts/train.py --model cnn --n-stack 4 --val-runs "${VAL[@]}"
+    .venv/bin/python scripts/train.py --model constant
+    .venv/bin/python scripts/train.py --model cnn --n-stack 1
+    .venv/bin/python scripts/train.py --model cnn --n-stack 4
+    .venv/bin/python scripts/train.py --model gru --n-stack 8
+    .venv/bin/python scripts/train.py --model pretrained --encoder resnet18
 
-M0 = constant baseline, M1 = CNN on 1 frame, M2 = CNN on 4 frames. The array form works in both
-zsh and bash (a plain string variable is not split into words by zsh).
+M0 = constant baseline, M1 = CNN on 1 frame, M2 = CNN on 4 stacked frames, M3 = CNN per frame + GRU,
+M4 = frozen ImageNet encoder + trained heads (smk/models.py). --camera-p adds the synthetic camera
+degradation of smk/augment.py to the training samples. By default (--split tracks) the
+model trains on the train tracks of configs/splits.json and is validated on the val tracks; runs on
+the test tracks are never loaded. --split runs validates on chosen runs of the train tracks:
+
+    VAL=(20261124-153813 20261124-164733 20261124-183442)
+    .venv/bin/python scripts/train.py --model cnn --split runs --val-runs "${VAL[@]}"
+
+The array form works in both zsh and bash (a plain string variable is not split into words by zsh).
 
 Outputs (git-ignored):
     runs/train/<name>/      config.json, metrics.jsonl (every epoch), summary.json (best epoch),
@@ -17,6 +26,7 @@ import argparse
 import dataclasses
 import datetime as dt
 import logging
+from collections import Counter
 
 import matplotlib
 import numpy as np
@@ -24,9 +34,9 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from smk.dataset import REPO, TURN_CLASSES, find_runs, load_runs, split_by_run  # noqa: E402
-from smk.models import HEADS, MAIN_HEAD, ConstantBaseline, SmallCNN, count_parameters  # noqa: E402
-from smk.training import TrainConfig, fit, seed_everything  # noqa: E402
+from smk.dataset import REPO, TURN_CLASSES  # noqa: E402
+from smk.models import ENCODERS, HEADS, MAIN_HEAD, MODELS, build_model, count_parameters  # noqa: E402
+from smk.training import TrainConfig, fit, load_split, seed_everything  # noqa: E402
 
 log = logging.getLogger("train")
 
@@ -34,24 +44,46 @@ log = logging.getLogger("train")
 def parse_args() -> tuple[TrainConfig, argparse.Namespace]:
     defaults = TrainConfig()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--model", choices=["constant", "cnn"], default=defaults.model)
-    p.add_argument("--n-stack", type=int, default=defaults.n_stack, help="frames stacked as input")
-    p.add_argument("--width", type=int, default=defaults.width, help="channels of the first conv layer")
+    p.add_argument("--model", choices=MODELS, default=defaults.model)
+    p.add_argument("--n-stack", type=int, default=defaults.n_stack, help="frames per sample (history)")
+    p.add_argument("--width", type=int, default=defaults.width, help="cnn / gru: channels of the first conv layer")
     p.add_argument("--dropout", type=float, default=defaults.dropout)
+    p.add_argument("--hidden", type=int, default=defaults.hidden, help="gru: hidden size; pretrained: MLP size")
+    p.add_argument("--encoder", choices=ENCODERS, default=defaults.encoder, help="pretrained: ImageNet encoder")
     p.add_argument("--epochs", type=int, default=defaults.epochs)
     p.add_argument("--batch-size", type=int, default=defaults.batch_size)
     p.add_argument("--lr", type=float, default=defaults.lr)
     p.add_argument("--weight-decay", type=float, default=defaults.weight_decay)
     p.add_argument("--mirror-p", type=float, default=defaults.mirror_p,
                    help="mirror augmentation probability")
+    p.add_argument("--camera-p", type=float, default=defaults.camera_p,
+                   help="synthetic camera degradation probability (smk/augment.py)")
     p.add_argument("--seed", type=int, default=defaults.seed)
     p.add_argument("--device", default=defaults.device, help="auto, mps, cuda or cpu")
+    p.add_argument("--split", choices=["tracks", "runs"], default=defaults.split,
+                   help="tracks: frozen train / val tracks (configs/splits.json); "
+                        "runs: validation runs chosen among the train-track runs")
+    p.add_argument("--max-runs-per-track", type=int, metavar="N",
+                   help="keep at most N training runs per track (random subset, drawn with --seed)")
+    p.add_argument("--players", nargs="+", metavar="PLAYER",
+                   help="train only on these players' runs (data/raw/<player>/), e.g. rita kenza rihab to leave out "
+                        "bot runs; validation always uses every human player's runs")
+    p.add_argument("--balance-tracks", action="store_true",
+                   help="sample so every training track counts the same per epoch")
+    p.add_argument("--holdout-track", metavar="TRACK",
+                   help="leave-one-track-out: validate on this train / val track, train on the others "
+                        "(see scripts/cross_validate.py)")
     p.add_argument("--val-runs", nargs="+", metavar="RUN", default=[],
-                   help="validation run names (default: 20%% of the runs at random, not recommended)")
+                   help="with --split runs: validation run names "
+                        "(default: 20%% of the runs at random, not recommended)")
     p.add_argument("--name", help="run name (default: <model>-s<n_stack>-<timestamp>)")
     args = p.parse_args()
     fields = {f.name for f in dataclasses.fields(TrainConfig)}
     cfg = TrainConfig(**{k: v for k, v in vars(args).items() if k in fields})
+    if cfg.split == "tracks" and cfg.val_runs:
+        p.error("--val-runs only applies to --split runs (--split tracks validates on the val tracks)")
+    if cfg.holdout_track and cfg.split != "tracks":
+        p.error("--holdout-track only applies to --split tracks")
     return cfg, args
 
 
@@ -97,20 +129,22 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         datefmt="%H:%M:%S")
     seed_everything(cfg.seed)
-    name = args.name or f"{cfg.model}-s{cfg.n_stack}-{dt.datetime.now():%Y%m%d-%H%M%S}"
+    label = cfg.encoder if cfg.model == "pretrained" else cfg.model
+    suffix = (("-cam" if cfg.camera_p else "") + (f"-max{cfg.max_runs_per_track}" if cfg.max_runs_per_track else "")
+              + ("-bal" if cfg.balance_tracks else "") + (f"-{'+'.join(sorted(cfg.players))}" if cfg.players else "")
+              + (f"-ho{cfg.holdout_track}" if cfg.holdout_track else ""))
+    name = args.name or f"{label}-s{cfg.n_stack}{suffix}-{dt.datetime.now():%Y%m%d-%H%M%S}"
 
-    runs = load_runs(find_runs())
-    if len(runs) < 2:
-        raise SystemExit("need at least 2 runs with frames and labels (make_labels.py + rerender.py)")
-    if not cfg.val_runs:
-        log.warning("no --val-runs given: random validation split (may contain no hard scenarios)")
-    train_runs, val_runs = split_by_run(runs, seed=cfg.seed, val_names=cfg.val_runs or None)
-    log.info("train: %d runs | val: %d runs %s", len(train_runs), len(val_runs), [r.name for r in val_runs])
+    try:
+        train_runs, val_runs = load_split(cfg)
+    except ValueError as err:
+        raise SystemExit(str(err)) from None
+    for part, part_runs in (("train", train_runs), ("val", val_runs)):
+        per_track = sorted(Counter(r.track for r in part_runs).items())
+        log.info("%s: %d runs, %d samples | %s", part, len(part_runs), sum(len(r) for r in part_runs),
+                 ", ".join(f"{t} {n}" for t, n in per_track))
 
-    if cfg.model == "constant":
-        model = ConstantBaseline(train_runs, HEADS)
-    else:
-        model = SmallCNN(cfg.n_stack, cfg.width, cfg.dropout, HEADS)
+    model = build_model(cfg, train_runs)
     log.info("model %s, %d trainable parameters", cfg.model, count_parameters(model))
 
     out_dir, ckpt_dir = REPO / "runs" / "train" / name, REPO / "checkpoints" / name

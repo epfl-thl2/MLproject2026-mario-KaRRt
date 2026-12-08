@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      # CPU-only PyTorch (the default Linux wheel bundles CUDA, much larger), then the pinned
+      # requirements without stable-retro: emulator tests are skipped (tests/conftest.py).
+      - name: Install dependencies
+        run: |
+          pip install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cpu
+          grep -v "^stable-retro" requirements.txt > requirements-ci.txt
+          pip install -r requirements-ci.txt ruff==0.16.9
+          pip install --no-deps -e .
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Test
+        run: pytest -q
