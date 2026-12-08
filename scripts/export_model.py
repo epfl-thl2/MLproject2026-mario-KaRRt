@@ -4,7 +4,8 @@
     .venv/bin/python scripts/export_model.py cnn-s4-20261203-190000
 
 --best picks the run with the highest validation turn_class_16 macro-F1 among the runs trained
-on the frozen track split (--split tracks), M0 excluded. Writes, next to the checkpoint:
+on the frozen track split (--split tracks), M0 and cross-validation runs excluded (a run that
+holds out another track trains on the validation track). Writes, next to the checkpoint:
 
     checkpoints/<run>/model.pt       weights + config + head layout + validation metrics
                                      (load with smk.inference.Predictor)
@@ -27,7 +28,8 @@ CKPT_DIR = REPO / "checkpoints"
 
 def best_run() -> str:
     candidates = [r for r in load_results()
-                  if r.config.get("split") == "tracks" and r.config["model"] != "constant"]
+                  if r.config.get("split") == "tracks" and r.config["model"] != "constant"
+                  and not r.config.get("holdout_track")]
     if not candidates:
         raise SystemExit("no finished run on the track split (train with scripts/train.py first)")
     best = max(candidates, key=lambda r: r.metric(MAIN_HEAD, "macro_f1"))
