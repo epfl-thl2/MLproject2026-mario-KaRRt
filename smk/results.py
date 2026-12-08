@@ -32,11 +32,18 @@ METRICS = [
 ]
 
 
+EPOCHS = ("best", "final")
+
+
 @dataclass
 class RunResult:
+    """One finished run. ``summary`` is summary.json (the best epoch, picked on the validation
+    set); ``final`` holds the validation metrics of the last epoch (last line of metrics.jsonl),
+    for comparisons where picking the epoch on the validation set would be optimistic."""
     name: str
     config: dict
     summary: dict
+    final: dict | None = None
 
     @property
     def group_key(self) -> str:
@@ -56,8 +63,15 @@ class RunResult:
         holdout = f" [{cfg['holdout_track']}]" if cfg.get("holdout_track") else ""
         return f"{model}-s{cfg['n_stack']}{camera}{holdout}{commit}{dirty}"
 
-    def metric(self, head: str, key: str) -> float:
-        return float(self.summary["val"][head][key])
+    def metric(self, head: str, key: str, epoch: str = "best") -> float:
+        """Validation metric at the best epoch (picked on the validation set) or the final one."""
+        if epoch not in EPOCHS:
+            raise ValueError(f"epoch must be one of {EPOCHS}, got {epoch!r}")
+        if epoch == "best":
+            return float(self.summary["val"][head][key])
+        if self.final is None:
+            raise ValueError(f"{self.name} has no metrics.jsonl: the final epoch is unknown")
+        return float(self.final[head][key])
 
 
 def load_results(names=None, train_dir: Path = TRAIN_DIR) -> list[RunResult]:
@@ -68,7 +82,10 @@ def load_results(names=None, train_dir: Path = TRAIN_DIR) -> list[RunResult]:
         if names and run_dir.name not in names:
             continue
         config = json.loads((run_dir / "config.json").read_text())
-        results.append(RunResult(run_dir.name, config, json.loads(summary_path.read_text())))
+        epochs_path = run_dir / "metrics.jsonl"
+        lines = epochs_path.read_text().splitlines() if epochs_path.exists() else []
+        final = json.loads(lines[-1])["val"] if lines else None
+        results.append(RunResult(run_dir.name, config, json.loads(summary_path.read_text()), final))
     return results
 
 
@@ -107,8 +124,11 @@ def format_table(rows: list[dict], metrics=METRICS) -> str:
     return "\n".join(lines)
 
 
-def cross_validation(results: list[RunResult], metrics=METRICS) -> dict:
+def cross_validation(results: list[RunResult], metrics=METRICS, epoch: str = "final") -> dict:
     """Leave-one-track-out summary of runs trained with ``--holdout-track``.
+
+    ``epoch="final"`` (default) scores the last epoch: the held-out track is then only used for
+    scoring. ``epoch="best"`` scores the epoch picked on the held-out track itself (optimistic).
 
     Per held-out track: the mean over its seeds. Overall: mean and standard deviation over the
     tracks of those per-track means, so every track counts the same whatever its number of runs.
@@ -127,12 +147,12 @@ def cross_validation(results: list[RunResult], metrics=METRICS) -> dict:
     for track, runs in sorted(by_track.items()):
         folds[track] = {"seeds": sorted(r.config["seed"] for r in runs)}
         for column, head, key in metrics:
-            folds[track][column] = float(np.mean([r.metric(head, key) for r in runs]))
+            folds[track][column] = float(np.mean([r.metric(head, key, epoch) for r in runs]))
     overall = {}
     for column, _, _ in metrics:
         values = np.array([fold[column] for fold in folds.values()])
         overall[column] = (float(values.mean()), float(values.std(ddof=1)) if len(values) > 1 else 0.0)
-    return {"label": results[0].label.split(" [")[0], "folds": folds, "overall": overall}
+    return {"label": results[0].label.split(" [")[0], "epoch": epoch, "folds": folds, "overall": overall}
 
 
 def format_cross_validation(cv: dict, metrics=METRICS) -> str:
