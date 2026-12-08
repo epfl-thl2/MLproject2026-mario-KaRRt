@@ -2,7 +2,7 @@
 
     python scripts/record.py --player kenza                         # Mario Circuit 1 time trial
     python scripts/record.py --player rita --state <name>           # any saved start state
-    python scripts/record.py --state none --no-record               # boot from power-on, use F5 to save new start states
+    python scripts/record.py --state none --no-record               # boot from power-on, F5 saves new start states
     python scripts/record.py --list-states
 
 Controls (SNES button in brackets)
