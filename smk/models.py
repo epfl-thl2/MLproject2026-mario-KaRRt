@@ -49,7 +49,6 @@ HEADS: tuple[Head, ...] = (
 MAIN_HEAD = "turn_class_16"        # headline metric and model selection
 
 
-
 def head_layout(heads=HEADS) -> list[tuple[str, str, int]]:
     """What a saved model needs to rebuild its output layers: (name, kind, n_classes) per head."""
     return [(h.name, h.kind, h.n_classes) for h in heads]
@@ -63,6 +62,7 @@ def heads_in_state_dict(state: dict) -> tuple[Head, ...]:
     """The ``HEADS`` whose output layer is in ``state``: the heads of a checkpoint saved before
     checkpoints stored their layout, so it still loads after a head is added to ``HEADS``."""
     return tuple(h for h in HEADS if any(key.endswith(f"layers.{h.name}.weight") for key in state))
+
 
 def conv_block(c_in: int, c_out: int, kernel: int) -> nn.Sequential:
     """Conv (stride 2, halves height and width) -> BatchNorm -> ReLU."""

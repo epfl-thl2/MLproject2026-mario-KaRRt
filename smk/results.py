@@ -116,13 +116,13 @@ def compare(results: list[RunResult], metrics=METRICS) -> list[dict]:
     return sorted(rows, key=lambda row: row["label"])
 
 
-
 def cell(column: str, mean: float, std: float | None = None) -> str:
     """One table cell (1 decimal for MAE columns, 3 otherwise); '–' for a metric the runs lack."""
     if np.isnan(mean):
         return "–"
     precision = 1 if column.startswith("MAE") else 3
     return f"{mean:.{precision}f}" + ("" if std is None else f" ± {std:.{precision}f}")
+
 
 def format_table(rows: list[dict], metrics=METRICS) -> str:
     """Markdown table with mean ± std over seeds."""

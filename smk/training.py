@@ -150,12 +150,12 @@ def predict(model: nn.Module, loader: DataLoader, device: torch.device, heads=HE
             {k: torch.cat(v).numpy() for k, v in trues.items()})
 
 
-
 def side_accuracy(pred: np.ndarray, true: np.ndarray, deadband: float = SIDE_DEADBAND) -> float:
     """Share of frames where the predicted bearing has the true sign (steer left vs right), over the
     frames where the line is more than ``deadband`` to one side: what the guidance's ``steer_side`` uses."""
     clear = np.abs(true) > deadband
     return float(np.mean(np.sign(pred[clear]) == np.sign(true[clear]))) if clear.any() else float("nan")
+
 
 def evaluate(model: nn.Module, loader: DataLoader, device: torch.device, heads=HEADS) -> dict:
     """Validation metrics for every head (masked targets excluded)."""
@@ -319,7 +319,6 @@ def train_epoch(model, loader, optimizer, device, heads=HEADS, balancing=None) -
     return {k: sums[k] / counts[k] for k in sums}
 
 
-
 def save_checkpoint(model: nn.Module, cfg: TrainConfig, epoch: int, heads, path: Path) -> None:
     """best.pt: weights, training config, epoch and head layout (so the model can be rebuilt
     even after ``HEADS`` changes)."""
@@ -343,6 +342,7 @@ def load_checkpoint(path: Path) -> tuple[nn.Module, TrainConfig, tuple[Head, ...
     model = build_model(cfg, pretrained=False, heads=heads)    # the weights come from the checkpoint
     model.load_state_dict(ckpt["model"])
     return model.eval(), cfg, heads
+
 
 def fit(model: nn.Module, train_runs, val_runs, cfg: TrainConfig, out_dir: Path, ckpt_dir: Path,
         heads=HEADS) -> dict:
