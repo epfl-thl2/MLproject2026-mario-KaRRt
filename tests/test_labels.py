@@ -1,4 +1,7 @@
-"""Label generator tests. Needs the ROM, the MarioCircuit1.TimeTrial state and references/MarioCircuit1.npz."""
+"""Label generator tests. The `needs_game` ones need stable-retro, the ROM, the MarioCircuit1.TimeTrial
+state and references/MarioCircuit1.npz; the others run everywhere (CI included)."""
+import importlib.util
+
 import numpy as np
 import pytest
 
@@ -10,9 +13,10 @@ from smk.reference import REFERENCE_DIR, Reference
 
 STATE = "MarioCircuit1.TimeTrial"
 needs_game = pytest.mark.skipif(
-    not (GAME_DIR / "rom.sfc").exists() or not (GAME_DIR / f"{STATE}.state").exists()
+    importlib.util.find_spec("stable_retro") is None
+    or not (GAME_DIR / "rom.sfc").exists() or not (GAME_DIR / f"{STATE}.state").exists()
     or not (REFERENCE_DIR / "MarioCircuit1.npz").exists(),
-    reason="ROM, start state or reference missing",
+    reason="stable-retro, ROM, start state or reference missing",
 )
 
 
