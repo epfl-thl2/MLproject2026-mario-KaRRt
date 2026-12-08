@@ -73,7 +73,7 @@ done
 
 `compare_runs.py` (`smk/results.py`) groups runs whose configuration differs only by the seed and prints a Markdown table, warning if the runs do not share the same validation runs. Each run also records its **code version** in `config.json` (git commit + whether there were uncommitted changes); runs from different code are never averaged together, and the table labels each group with its commit (e.g. `cnn-s4 @e840aa4`). Without it, a run trained before a loss change was once averaged with runs trained after it.
 
-**Leave-one-track-out cross-validation.** One validation track is a thin basis for the main claim (generalisation to unseen tracks), and the best epoch is chosen on it. `cross_validate.py` holds out each train / val track with recorded runs in turn (`train.py --holdout-track`): train on the other tracks, validate on it, for each seed. Each track gets the mean over its seeds; the result is the mean ± standard deviation over tracks, every track counting the same. The test tracks are never used.
+**Leave-one-track-out cross-validation.** One validation track is a thin basis for the main claim (generalisation to unseen tracks), and the best epoch is chosen on it. `cross_validate.py` holds out each train / val track with recorded runs in turn (`train.py --holdout-track`): train on the other tracks, validate on it, for each seed. Each track gets the mean over its seeds; the result is the mean ± standard deviation over tracks, every track counting the same. Each fold is scored at its **final epoch**, so the held-out track is only used for scoring, never to pick the model; the best-epoch table (picked on the held-out track, so optimistic) is written next to it for reference. The test tracks are never used.
 
 ```bash
 .venv/bin/python scripts/cross_validate.py --tag m2 --seeds 0 1 2 --model cnn --n-stack 4 --epochs 8
@@ -139,9 +139,10 @@ Reading: the models learn the task on a track they have seen but transfer poorly
 
 ## 9. Limitations
 
-- The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; leave-one-track-out cross-validation (§4) spreads this over all tracks, and the final numbers come from the test tracks, evaluated once at the end.
+- The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; leave-one-track-out cross-validation (§4) avoids it by scoring the final epoch, and the final numbers come from the test tracks, evaluated once at the end.
 - One validation track (Ghost Valley 2), recorded by one player with clean runs only so far: few wrong-way frames, so the `wrong_way` scores are not meaningful until the planned messy runs are recorded.
 - Label version: the results above use the current labels (thresholds scaled with the horizon, see [03_labels.md](03_labels.md)). The earlier single-track numbers (macro-F1 ≈ 0.81 on Mario Circuit 1) used the first version, with the same 15° / 60° thresholds at every horizon, and are not comparable. The labels will be regenerated (`make_labels.py`) once the line-match fix (#14) is merged, and the table above updated. Classes absent from a validation set show `n/a` and are left out of macro-F1.
 - M4 receives the 2×-pooled frames upsampled back to 112 × 256, so the ResNet sees an interpolated image rather than the real pixels. Loading the frames at full resolution (`factor=1`, `upsample=1`) would fix this but keeps 4× more pixels in memory (all frames are loaded at once), so it is left for later.
+- Some tracks share a theme (Ghost Valley 1 / 2, the Bowser Castles, Mario Circuit 1 / 2), so holding one out can mean "unseen layout, seen theme". The test tracks cover both cases (Mario Circuit 2: seen theme; Vanilla Lake 1: new theme) and are reported separately.
 - Loss weights, width and epochs are first choices, not tuned.
 - GPU kernels (mps / cuda) are not bit-for-bit deterministic; small run-to-run differences are expected.
