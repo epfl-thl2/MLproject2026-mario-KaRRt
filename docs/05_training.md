@@ -100,7 +100,7 @@ Options other than `--tag`, `--seeds` and `--tracks` go to `train.py`. Output: a
 |---|---|
 | turn classes | accuracy, **macro-F1** (mean F1 over the classes present in the validation data, so rare classes count as much as frequent ones), per-class precision / recall / F1, confusion matrix |
 | turn angle | mean absolute error (degrees) |
-| steering to the line (`steer_to_line_8`) | mean absolute error (degrees); **side accuracy**: share of frames where the predicted sign is right, among frames where the line is more than 5° to one side (what the guidance's `steer_side` uses) |
+| steering to the line (`steer_to_line_8`) | mean absolute error (degrees); **side accuracy**: share of frames where the predicted sign is right, among frames where the line is more than 5° to one side (what the guidance's `steer_side` uses); **side accuracy (guided)**: the same on the frames where the guidance actually says it (off the road or within 1 tile of the edge, or more than 25° off the line), the number that predicts the closed loop |
 | warning, wrong way | precision, recall, F1 of the positive class |
 | steering | accuracy, macro-F1 |
 
