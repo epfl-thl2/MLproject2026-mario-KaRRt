@@ -171,6 +171,7 @@ class PretrainedEncoder(nn.Module):
         self.n_stack, self.upsample = n_stack, upsample
         self.encoder, n_channels = pretrained_backbone(encoder, pretrained)
         self.encoder.requires_grad_(False)
+        self.encoder.eval()                        # also before the first train() / eval() call
         self.register_buffer("mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1))
         self.register_buffer("std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1))
         self.reduce = nn.Sequential(nn.Conv2d(n_channels, reduce_channels, 1, bias=False),

@@ -117,20 +117,23 @@ Current labels, one seed, best epoch on the validation set.
 
 **Track split**: validated on Ghost Valley 2 (3 runs), a track never seen in training. Trained on one player's runs only (the team's runs on the Drive were not included yet): 36 runs on 5 of the 7 training tracks (Mario Circuit 1, Donut Plains 1, Ghost Valley 1, Choco Island 1, Bowser Castle 2), 23 of them on Mario Circuit 1. Bowser Castle 1 and 3 had no runs yet.
 
-| Model | F1@16 | F1@32 | Warning F1 | Angle MAE@16 |
-|---|---|---|---|---|
-| M0 constant | 0.13 | 0.07 | 0.00 | 35.3° |
-| M1 SmallCNN, 1 frame | 0.40 | 0.39 | 0.46 | 29.6° |
-| M2 SmallCNN, 4 frames | 0.38 | 0.38 | 0.46 | 28.2° |
+| Model | Epochs | F1@16 | F1@32 | Warning F1 | Angle MAE@16 |
+|---|---|---|---|---|---|
+| M0 constant | – | 0.13 | 0.07 | 0.00 | 35.3° |
+| M1 SmallCNN, 1 frame | 15 | 0.40 | 0.39 | 0.46 | 29.6° |
+| M2 SmallCNN, 4 frames | 15 | 0.38 | 0.38 | 0.46 | 28.2° |
+| M3 RecurrentCNN, 8 frames | 8 | 0.38 | 0.39 | 0.36 | 29.0° |
+| M4 frozen ResNet-18, 1 frame | 15 | 0.39 | 0.37 | 0.48 | 27.2° |
 
 **Seen-track control**: M2 with `--split runs`, validated on 3 held-out runs of Mario Circuit 1, a track that is also in training: F1@16 0.78, F1@32 0.83, warning F1 0.80, angle MAE@16 12.8°.
 
-Reading: the models learn the task on a track they have seen but transfer poorly to a new one (0.78 → 0.40). With 5 training tracks, one player and most runs on a single track, the gap comes from the lack of variety in the data rather than from the architecture; the next step is to retrain on all the team's runs. Stacking 4 frames (M2) does not beat a single frame (M1) on the new track; with one seed, differences of about 0.02 are within noise.
+Reading: the models learn the task on a track they have seen but transfer poorly to a new one (0.78 → 0.40). With 5 training tracks, one player and most runs on a single track, the gap comes from the lack of variety in the data rather than from the architecture; the next step is to retrain on all the team's runs. On the new track the four image models are within noise of each other (one seed: differences of about 0.02 are not meaningful): more frames (M2, M3) or a pretrained encoder (M4) do not help yet. M4 has the lowest angle error but also the lowest steering accuracy (`act_steer` 0.59, against 0.73 for M1). M3 was trained for 8 epochs instead of 15 because it is slower; with the cosine schedule this changes the whole learning-rate curve, not only the stopping point, so its row is not a like-for-like comparison.
 
 ## 9. Limitations
 
 - The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; the final numbers come from the test tracks, evaluated once at the end.
 - One validation track (Ghost Valley 2), recorded by one player with clean runs only so far: few wrong-way frames, so the `wrong_way` scores are not meaningful until the planned messy runs are recorded.
 - Label version: the results above use the current labels (thresholds scaled with the horizon, see [03_labels.md](03_labels.md)). The earlier single-track numbers (macro-F1 ≈ 0.81 on Mario Circuit 1) used the first version, with the same 15° / 60° thresholds at every horizon, and are not comparable. The labels will be regenerated (`make_labels.py`) once the line-match fix (#14) is merged, and the table above updated. Classes absent from a validation set show `n/a` and are left out of macro-F1.
+- M4 receives the 2×-pooled frames upsampled back to 112 × 256, so the ResNet sees an interpolated image rather than the real pixels. Loading the frames at full resolution (`factor=1`, `upsample=1`) would fix this but keeps 4× more pixels in memory (all frames are loaded at once), so it is left for later.
 - Loss weights, width and epochs are first choices, not tuned.
 - GPU kernels (mps / cuda) are not bit-for-bit deterministic; small run-to-run differences are expected.
