@@ -4,7 +4,7 @@ import pytest
 
 from smk import bot
 from smk.bot import (AUTOPILOT_VARIATION, MISTAKES, LineFollower, MistakeMaker, Unsticker, actions_hash,
-                     autopilot_settings, bot_tracks, needs_recovery)
+                     autopilot_settings, bot_tracks, line_jumps, needs_recovery)
 
 
 def labels(bearing_deg=0.0, wrong_way=False, road_margin=1.0):
@@ -117,3 +117,10 @@ def test_actions_hash_identifies_identical_runs():
     other = actions.copy()
     other[50, 0] = 1
     assert actions_hash(actions) == actions_hash(actions.copy()) != actions_hash(other)
+
+
+def test_line_jumps_count_snaps_but_not_respawns():
+    progress = np.array([np.nan, 0.0, 0.5, 1.0, 12.0, 12.5, 20.0])       # +11 and +7.5 tiles in one frame
+    kart_xy = np.array([[0, 0], [0, 0], [0.5, 0], [1, 0], [1.5, 0], [2, 0], [9, 0]], float)
+    assert line_jumps(progress, kart_xy) == 1                                 # the last one is a respawn
+    assert line_jumps(np.arange(7.0) * 0.5, kart_xy) == 0

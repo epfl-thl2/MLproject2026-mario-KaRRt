@@ -18,8 +18,8 @@ targets come only from the autopilot and from human runs. "Clean" runs therefore
 deliberate mistakes", not "always on the road".
 
 Settings and checks shared with scripts/autorecord.py are here too, so they are unit-tested:
-``autopilot_settings`` (distinct autopilot settings for consecutive seeds) and ``actions_hash``
-(duplicate runs).
+``autopilot_settings`` (distinct autopilot settings for consecutive seeds), ``actions_hash``
+(duplicate runs) and ``line_jumps`` (runs whose labels are wrong because the line match snapped).
 
 This module only decides which buttons to press; it needs no emulator, so it is unit-tested.
 """
@@ -39,6 +39,8 @@ MISTAKES = ("drift", "coast", "uturn")
 # Autopilot settings varied between runs (the grid make_reference.py searches), so that clean runs
 # drive different lines instead of replaying the same deterministic lap.
 AUTOPILOT_VARIATION = dict(brake_distance=[14, 18, 24], brake_speed=[450, 550, 650], deadband_deg=[3, 5, 8])
+MAX_LINE_JUMP = 3.0         # tiles along the reference line in one frame: more means the match snapped
+MAX_KART_STEP = 2.0         # tiles in one frame: more is a respawn, where a jump along the line is real
 
 
 def autopilot_settings(seed: int) -> dict:
@@ -52,6 +54,17 @@ def actions_hash(actions: np.ndarray) -> str:
     """Fingerprint of a run's button presses: the emulator is deterministic, so two runs from the
     same start state with the same hash are the same run."""
     return hashlib.sha1(np.ascontiguousarray(actions, dtype=np.uint8).tobytes()).hexdigest()
+
+
+def line_jumps(progress: np.ndarray, kart_xy: np.ndarray) -> int:
+    """Frames where the position along the reference line moves by more than ``MAX_LINE_JUMP``
+    tiles while the kart itself moved normally (no respawn): the line match snapped to another
+    stretch of track (e.g. a parallel corridor on Bowser Castle), so the labels there are wrong.
+
+    ``progress``: (N,) tiles along the line (NaN before the race); ``kart_xy``: (N, 2) in tiles."""
+    jump = np.abs(np.diff(progress)) > MAX_LINE_JUMP                 # NaN compares False
+    moved = np.hypot(*np.diff(kart_xy, axis=0).T)
+    return int(np.sum(jump & (moved <= MAX_KART_STEP)))
 
 
 def bot_tracks(tracks=None) -> list[str]:

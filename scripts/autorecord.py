@@ -18,8 +18,8 @@ the wrong way, and random mistakes about every ``--mistakes-every`` seconds (dri
 U-turn and drive the wrong way). Mistake, line-follower and escape frames are flagged like Tab
 (geometry labels kept, action targets not learned). A run ends after ``--laps`` laps, after
 ``--max-seconds``, or when the kart stops making progress. It is discarded when it got stuck,
-finished no lap or repeats a saved run exactly. Each run's seed is in its name, so a run can be
-reproduced.
+finished no lap, has a jump of the line match (wrong labels, see smk.bot.line_jumps) or repeats a
+saved run exactly. Each run's seed is in its name, so a run can be reproduced.
 """
 import argparse
 import datetime as dt
@@ -30,11 +30,12 @@ import numpy as np
 
 from smk.autopilot import Autopilot
 from smk.bot import (LineFollower, MistakeMaker, Unsticker, actions_hash, autopilot_settings, bot_tracks,
-                     needs_recovery)
-from smk.env import GAME_MODE_RACE, make_env, physics_map
+                     line_jumps, needs_recovery)
+from smk.env import GAME_MODE_RACE, RAM_VARS, make_env, physics_map
 from smk.oracle import OracleLabeler
 from smk.recording import DATA_DIR, Episode
 from smk.reference import Reference
+from smk.track import POS_PER_TILE
 
 PLAYER = "bot"
 PARTS = ("pre-race", "autopilot", "recovery", "mistake", "escape")
@@ -104,7 +105,10 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
         if info["lap_raw"] - 128 >= laps:
             break
     env.close()
-    summary = {**ep.summary(), "stuck": stuck, "mistakes": len(mistakes.log) if mistakes else 0,
+    ram = np.array(ep.ram)
+    kart_xy = ram[:, [RAM_VARS.index("kart_x"), RAM_VARS.index("kart_y")]] / POS_PER_TILE
+    summary = {**ep.summary(), "stuck": stuck, "line_jumps": line_jumps(np.array(trace["progress"]), kart_xy),
+               "mistakes": len(mistakes.log) if mistakes else 0,
                "escapes": unsticker.escapes, "autopilot_settings": settings,
                **{f"{k}_frames": v for k, v in counts.items()},
                "trace": {k: np.array(v) for k, v in trace.items()},
@@ -124,6 +128,8 @@ def discard_reason(s: dict, run_hash: str, known: set[str]) -> str | None:
         return "stuck"
     if s["laps_completed"] == 0:
         return "no lap"
+    if s["line_jumps"]:
+        return f"{s['line_jumps']} line-match jumps (wrong labels)"
     if run_hash in known:
         return "duplicate of a saved run"
     return None
