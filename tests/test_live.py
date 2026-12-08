@@ -1,9 +1,16 @@
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
-from scripts import live
+# CI installs smk, while scripts/live.py is a standalone entry point.
+script_path = Path(__file__).resolve().parents[1] / "scripts" / "live.py"
+spec = spec_from_file_location("live", script_path)
+assert spec is not None and spec.loader is not None
+live = module_from_spec(spec)
+spec.loader.exec_module(live)
 
 
 def test_save_demo_places_cues_and_preserves_stereo_interruptions(tmp_path, monkeypatch):
