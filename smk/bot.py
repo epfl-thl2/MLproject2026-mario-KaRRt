@@ -12,7 +12,10 @@ nothing at speed 0), but hop-turns (R + steer while accelerating) rotate it and 
 ``MistakeMaker`` makes the runs "messy" on purpose: every few seconds it overrides the driver with a
 random mistake (drift to an edge, coast, turn around and drive the wrong way). Frames where a
 mistake is being made are flagged exactly like holding Tab while recording: their geometry labels
-are kept, but the action targets are not learned. The recovery that follows is not flagged.
+are kept, but the action targets are not learned. scripts/autorecord.py flags the frames driven by
+``LineFollower`` and ``Unsticker`` too: their steering is a crude placeholder, so the steering
+targets come only from the autopilot and from human runs. "Clean" runs therefore mean "no
+deliberate mistakes", not "always on the road".
 
 Settings and checks shared with scripts/autorecord.py are here too, so they are unit-tested:
 ``autopilot_settings`` (distinct autopilot settings for consecutive seeds) and ``actions_hash``

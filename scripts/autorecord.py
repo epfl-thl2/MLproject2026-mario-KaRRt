@@ -15,7 +15,8 @@ human runs:
 Driving (smk/bot.py): Kenza's autopilot (consecutive seeds use different settings, so runs differ
 even without mistakes), a line follower that takes over whenever the kart is off the road or going
 the wrong way, and random mistakes about every ``--mistakes-every`` seconds (drift to an edge, coast,
-U-turn and drive the wrong way), flagged like Tab. A run ends after ``--laps`` laps, after
+U-turn and drive the wrong way). Mistake, line-follower and escape frames are flagged like Tab
+(geometry labels kept, action targets not learned). A run ends after ``--laps`` laps, after
 ``--max-seconds``, or when the kart stops making progress. It is discarded when it got stuck,
 finished no lap or repeats a saved run exactly. Each run's seed is in its name, so a run can be
 reproduced.
@@ -88,7 +89,7 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
         elif override is not None:
             buttons, part = override, "mistake"
         elif needs_recovery(labels):
-            buttons, part = follower.buttons(labels, frame), "recovery"
+            buttons, flag, part = follower.buttons(labels, frame), 1, "recovery"
         else:
             buttons, part = ap_buttons, "autopilot"
         counts[part] += 1
