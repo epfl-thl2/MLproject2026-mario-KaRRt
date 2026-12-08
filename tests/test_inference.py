@@ -9,7 +9,7 @@ torch = pytest.importorskip("torch")
 from smk.dataset import HUD_ROWS  # noqa: E402
 from smk.guidance import Perception  # noqa: E402
 from smk.inference import Predictor, export, preprocess  # noqa: E402
-from smk.models import HEADS, build_model  # noqa: E402
+from smk.models import HEADS, Head, build_model  # noqa: E402
 from smk.training import TrainConfig  # noqa: E402
 
 
@@ -19,10 +19,10 @@ def screen(value=200, seed=None):
     return np.random.default_rng(seed).integers(0, 256, (224, 256, 3), dtype=np.uint8)
 
 
-def save_checkpoint(tmp_path, **cfg_kwargs):
+def save_checkpoint(tmp_path, heads=HEADS, **cfg_kwargs):
     torch.manual_seed(0)
     cfg = TrainConfig(width=8, hidden=16, **cfg_kwargs)
-    model = build_model(cfg, pretrained=False).eval()
+    model = build_model(cfg, pretrained=False, heads=heads).eval()
     path = tmp_path / "best.pt"
     torch.save({"model": model.state_dict(), "config": asdict(cfg), "epoch": 3}, path)
     return path, model
@@ -72,3 +72,28 @@ def test_export_rejects_the_constant_baseline_and_plain_checkpoints(tmp_path):
     ckpt, _ = save_checkpoint(tmp_path, model="cnn")
     with pytest.raises(ValueError, match="export"):
         Predictor(ckpt)
+
+
+def test_predictor_uses_the_heads_stored_in_the_file(tmp_path):
+    """A model with a head that is not in HEADS (e.g. the future steering head) still loads,
+    and the steering head fills steer_angle / steer_side."""
+    heads = (*HEADS, Head("steer_to_line_8", "regression"))
+    ckpt, _ = save_checkpoint(tmp_path, heads=heads, model="cnn")
+    predictor = Predictor(export(ckpt, tmp_path / "model.pt", heads=heads))
+    p = predictor.perception(screen(seed=0), t=0.0)
+    assert p.steer_angle is not None and p.steer_side == int(np.sign(p.steer_angle))
+    ckpt, _ = save_checkpoint(tmp_path, model="cnn")                  # no steering head
+    p = Predictor(export(ckpt, tmp_path / "model.pt")).perception(screen(seed=0), t=0.0)
+    assert p.steer_angle is None and p.steer_side == 0
+
+
+def test_predictor_uses_the_pooling_factor_stored_in_the_file(tmp_path):
+    ckpt, net = save_checkpoint(tmp_path, model="cnn", n_stack=1)
+    predictor = Predictor(export(ckpt, tmp_path / "model.pt", factor=1))
+    frame = screen(seed=0)
+    out = predictor.predict(frame)
+    x = torch.from_numpy(preprocess(frame, factor=1)).permute(2, 0, 1)[None].float() / 255
+    assert x.shape[-2:] == (112, 256)
+    with torch.no_grad():
+        expected = torch.softmax(net(x)["turn_class_16"][0], -1).numpy()
+    assert np.allclose(out["turn_class_16"], expected, atol=1e-5)
