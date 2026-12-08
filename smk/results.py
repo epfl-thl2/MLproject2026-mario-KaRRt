@@ -53,15 +53,20 @@ class RunResult:
     @property
     def label(self) -> str:
         """e.g. 'cnn-s4 @e840aa4' or 'resnet18-s1-cam [GhostValley1] @e840aa4' ('+dirty' = uncommitted
-        changes, no '@' = code not recorded, '-cam' = camera augmentation, [track] = held-out track)."""
+        changes, no '@' = code not recorded, '-cam' = camera augmentation, '-max4' = at most 4 training
+        runs per track, '-bal' = track-balanced sampling, '-kenza+rita' = only those players' runs,
+        [track] = held-out track)."""
         cfg = self.config
         code = cfg.get("code") or {}
         commit = f" @{code['commit'][:7]}" if code.get("commit") else ""
         dirty = "+dirty" if code.get("dirty") else ""
         model = cfg.get("encoder", "pretrained") if cfg["model"] == "pretrained" else cfg["model"]
-        camera = "-cam" if cfg.get("camera_p") else ""
+        options = ("-cam" if cfg.get("camera_p") else "") \
+            + (f"-max{cfg['max_runs_per_track']}" if cfg.get("max_runs_per_track") else "") \
+            + ("-bal" if cfg.get("balance_tracks") else "") \
+            + (f"-{'+'.join(sorted(cfg['players']))}" if cfg.get("players") else "")
         holdout = f" [{cfg['holdout_track']}]" if cfg.get("holdout_track") else ""
-        return f"{model}-s{cfg['n_stack']}{camera}{holdout}{commit}{dirty}"
+        return f"{model}-s{cfg['n_stack']}{options}{holdout}{commit}{dirty}"
 
     def metric(self, head: str, key: str, epoch: str = "best") -> float:
         """Validation metric at the best epoch (picked on the validation set) or the final one."""

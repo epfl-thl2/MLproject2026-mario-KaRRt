@@ -92,6 +92,16 @@ def test_label_names_the_held_out_track(tmp_path):
     assert compare(load_results(train_dir=tmp_path))[0]["label"] == "cnn-s1 [GhostValley1]"
 
 
+def test_label_names_track_balancing_options(tmp_path):
+    write_run(tmp_path, "a", 0, 0.5, n_stack=4, max_runs_per_track=4, balance_tracks=True)
+    assert compare(load_results(train_dir=tmp_path))[0]["label"] == "cnn-s4-max4-bal"
+
+
+def test_label_names_the_players(tmp_path):
+    write_run(tmp_path, "a", 0, 0.5, players=["rita", "kenza"])
+    assert compare(load_results(train_dir=tmp_path))[0]["label"] == "cnn-s1-kenza+rita"
+
+
 def test_cross_validation_scores_the_final_epoch_by_default(tmp_path):
     """The best epoch is picked on the held-out track; the final one does not use it."""
     write_run(tmp_path, "a", 0, 0.8, final_f1=0.6, holdout_track="A")

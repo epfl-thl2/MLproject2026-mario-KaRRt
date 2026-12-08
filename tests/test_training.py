@@ -1,17 +1,18 @@
 """Model and training tests on small synthetic runs (no ROM or recordings needed)."""
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
 
-from smk.dataset import IGNORE, Run  # noqa: E402
+from smk.dataset import IGNORE, Run, class_weights  # noqa: E402
 from smk.models import (HEADS, MAIN_HEAD, ConstantBaseline, Head, PretrainedEncoder, RecurrentCNN,  # noqa: E402
                         SmallCNN, build_model, count_parameters)
 from smk.training import (MAX_POS_WEIGHT, TrainConfig, binary_metrics, class_metrics, evaluate,  # noqa: E402
                           fit, load_split, make_balancing, masked_loss, positive_weight, seed_everything,
-                          total_loss)
+                          total_loss, track_balanced_sampler)
 
 H, W = 16, 32
 
@@ -103,6 +104,22 @@ def test_positive_weight_and_balancing():
     balancing = make_balancing(runs, device="cpu")
     assert set(balancing) == {h.name for h in HEADS if h.balanced}
     assert balancing[MAIN_HEAD].shape == (5,) and balancing["wrong_way"].ndim == 0
+
+
+def test_balancing_follows_track_balanced_sampling():
+    """3 runs of class 0 / no wrong way on track A, 1 run of class 1 / all wrong way on track B:
+    with the tracks balanced, both classes (and both wrong-way values) weigh the same."""
+    runs = make_runs(n_runs=4)
+    runs[3].track = "B"
+    for r in runs:
+        r.targets[MAIN_HEAD][:] = int(r.track == "B")
+        r.targets["wrong_way"][:] = float(r.track == "B")
+    assert positive_weight(runs, "wrong_way") == pytest.approx(3.0)               # 192 negatives / 64
+    assert positive_weight(runs, "wrong_way", balance_tracks=True) == pytest.approx(1.0)
+    assert class_weights(runs, MAIN_HEAD)[1] == pytest.approx(3 * class_weights(runs, MAIN_HEAD)[0])
+    balanced = class_weights(runs, MAIN_HEAD, balance_tracks=True)
+    assert balanced[0] == pytest.approx(balanced[1])
+    assert make_balancing(runs, device="cpu", balance_tracks=True)["wrong_way"] == pytest.approx(1.0)
 
 
 def test_total_loss_weights_heads():
@@ -247,16 +264,20 @@ def test_code_version_outside_git(tmp_path):
 def three_tracks(monkeypatch):
     """Runs on train tracks A, B, val track C and test track T, without files on disk."""
     import smk.training as training
-    runs = [Run(f"run_{t}", "p", t, np.zeros((4, 1, 1, 3), np.uint8), np.arange(4), np.ones(4, bool))
-            for t in "ABCT"]
+    runs = [Run(f"run_{t}{i}", "p", t, np.zeros((4, 1, 1, 3), np.uint8), np.arange(4), np.ones(4, bool))
+            for t in "ABCT" for i in range(1 + 2 * (t == "A"))]                 # 3 runs on A, 1 elsewhere
+    for name, player, track in (("bot_A", "bot", "A"), ("bot_C", "bot", "C"), ("q_C", "q", "C")):
+        runs.append(Run(name, player, track, np.zeros((4, 1, 1, 3), np.uint8), np.arange(4), np.ones(4, bool)))
     parts = {"train": ["A", "B"], "val": ["C"], "test": ["T"]}
+    files = [SimpleNamespace(run=r, player=r.player, track=r.track) for r in runs]
     monkeypatch.setattr(training.splits, "tracks", lambda part: list(parts[part]))
-    monkeypatch.setattr(training, "find_runs", lambda tracks: list(tracks))
-    monkeypatch.setattr(training, "load_runs", lambda tracks: [r for r in runs if r.track in tracks])
+    monkeypatch.setattr(training, "find_runs", lambda tracks=None, players=None: [
+        f for f in files if (not tracks or f.track in tracks) and (not players or f.player in players)])
+    monkeypatch.setattr(training, "load_runs", lambda found: [f.run for f in found])
 
 
 def tracks_of(runs):
-    return sorted(r.track for r in runs)
+    return sorted({r.track for r in runs})
 
 
 def test_load_split_uses_the_frozen_tracks(three_tracks):
@@ -271,3 +292,40 @@ def test_load_split_holds_out_one_track(three_tracks):
         load_split(TrainConfig(holdout_track="T"))
     with pytest.raises(ValueError, match="split"):
         load_split(TrainConfig(holdout_track="A", split="runs"))
+
+
+def test_load_split_caps_training_runs_only(three_tracks):
+    assert len(load_split(TrainConfig(players=["p"]))[0]) == 4                # A has 3 runs, B 1
+    train, val = load_split(TrainConfig(max_runs_per_track=1))
+    assert len(train) == 2 and tracks_of(train) == ["A", "B"] and tracks_of(val) == ["C"]
+    train, val = load_split(TrainConfig(max_runs_per_track=1, holdout_track="B"))
+    assert tracks_of(train) == ["A", "C"] and tracks_of(val) == ["B"]
+
+
+def test_track_balanced_sampler_equalises_tracks():
+    from smk.dataset import SMKDataset
+    big, small = (Run(name, "p", track, np.zeros((n, 2, 2, 3), np.uint8), np.arange(n), np.ones(n, bool),
+                      {"turn_class_16": np.zeros(n, np.int64)}) for name, track, n in (("a", "A", 90), ("b", "B", 10)))
+    dataset = SMKDataset([big, small])
+    torch.manual_seed(0)
+    drawn = list(track_balanced_sampler(dataset))
+    share_b = np.mean([dataset.runs[dataset.index[i, 0]].track == "B" for i in drawn])
+    assert len(drawn) == 100 and 0.35 < share_b < 0.65                       # 10 % of the frames, ~50 % of draws
+
+
+def test_fit_with_track_balancing(tmp_path):
+    runs = make_runs()
+    runs[1].track = "B"
+    cfg = TrainConfig(epochs=1, batch_size=16, width=8, device="cpu", balance_tracks=True)
+    val = fit(SmallCNN(width=8), runs[:2], runs[2:], cfg, tmp_path / "out", tmp_path / "ckpt")
+    assert 0.0 <= val[MAIN_HEAD]["macro_f1"] <= 1.0
+
+
+def test_players_select_the_training_runs_only(three_tracks):
+    train, val = load_split(TrainConfig())
+    assert "bot" in {r.player for r in train} and {r.player for r in val} == {"p", "q"}   # never the bot
+    train_p, val_p = load_split(TrainConfig(players=["p"]))
+    assert {r.player for r in train_p} == {"p"}
+    assert [r.name for r in val_p] == [r.name for r in val]                 # same validation runs
+    _, val_holdout = load_split(TrainConfig(holdout_track="A", players=["p", "bot"]))
+    assert {r.player for r in val_holdout} == {"p"}

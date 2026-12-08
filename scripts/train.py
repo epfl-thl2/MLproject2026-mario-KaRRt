@@ -63,6 +63,13 @@ def parse_args() -> tuple[TrainConfig, argparse.Namespace]:
     p.add_argument("--split", choices=["tracks", "runs"], default=defaults.split,
                    help="tracks: frozen train / val tracks (configs/splits.json); "
                         "runs: validation runs chosen among the train-track runs")
+    p.add_argument("--max-runs-per-track", type=int, metavar="N",
+                   help="keep at most N training runs per track (random subset, drawn with --seed)")
+    p.add_argument("--players", nargs="+", metavar="PLAYER",
+                   help="train only on these players' runs (data/raw/<player>/), e.g. rita kenza rihab to leave out "
+                        "bot runs; validation always uses every human player's runs")
+    p.add_argument("--balance-tracks", action="store_true",
+                   help="sample so every training track counts the same per epoch")
     p.add_argument("--holdout-track", metavar="TRACK",
                    help="leave-one-track-out: validate on this train / val track, train on the others "
                         "(see scripts/cross_validate.py)")
@@ -123,7 +130,9 @@ def main() -> None:
                         datefmt="%H:%M:%S")
     seed_everything(cfg.seed)
     label = cfg.encoder if cfg.model == "pretrained" else cfg.model
-    suffix = ("-cam" if cfg.camera_p else "") + (f"-ho{cfg.holdout_track}" if cfg.holdout_track else "")
+    suffix = (("-cam" if cfg.camera_p else "") + (f"-max{cfg.max_runs_per_track}" if cfg.max_runs_per_track else "")
+              + ("-bal" if cfg.balance_tracks else "") + (f"-{'+'.join(sorted(cfg.players))}" if cfg.players else "")
+              + (f"-ho{cfg.holdout_track}" if cfg.holdout_track else ""))
     name = args.name or f"{label}-s{cfg.n_stack}{suffix}-{dt.datetime.now():%Y%m%d-%H%M%S}"
 
     try:
