@@ -1,6 +1,6 @@
 # Training and baselines
 
-*Code: `smk/models.py`, `smk/training.py`, `scripts/train.py`. Tests: `tests/test_training.py` (synthetic runs, random weights).*
+*Code: `smk/models.py`, `smk/training.py`, `smk/inference.py`, `scripts/train.py`, `scripts/export_model.py`. Tests: `tests/test_training.py`, `tests/test_inference.py` (synthetic runs, random weights).*
 
 Implements the first baselines of §3 Q4–Q5 of the [technical assessment](01_technical_assessment.md) on the samples of [04_dataset.md](04_dataset.md).
 
@@ -92,7 +92,24 @@ checkpoints/<name>/     best.pt  {"model": state_dict, "config": ..., "epoch": .
 
 Default name: `<model>-s<n_stack>-<timestamp>`, e.g. `cnn-s4-20261125-143000` (`<model>` is the encoder name for M4).
 
-## 7. Results
+## 7. Export for the live loop
+
+```bash
+.venv/bin/python scripts/export_model.py --best
+```
+
+`--best` picks the run with the best validation `turn_class_16` macro-F1 on the track split (M0 and cross-validation runs excluded); a run name can be given instead. It writes `checkpoints/<run>/model.pt` (weights, training config, head layout, validation metrics) and `checkpoints/<run>/latency.json` (median and 95th percentile time per prediction on each available device; the budget at 15 Hz is 67 ms). In the live loop:
+
+```python
+from smk.inference import Predictor
+predictor = Predictor("checkpoints/<run>/model.pt")
+perception = predictor.perception(obs, t)     # every 4th emulator frame (15 Hz), obs = full screen
+message = policy.step(perception)             # smk.guidance.GuidancePolicy
+```
+
+`Predictor` rebuilds the model from the heads and pooling factor stored in the file, not from the current code, so files exported before a head is added still load. It keeps the frame history and applies the training preprocessing (top half of the screen, HUD blacked out, average pooling by the stored factor, 2× by default). `perception()` fills the turn classes, warning and wrong-way probabilities and road margin, and `steer_angle` / `steer_side` once the model has a `steer_to_line_8` head; `moving` comes from the caller, and the fields the model does not predict (`next_turn_*`, and the steering fields until that head exists) keep their defaults. Call `reset()` at the start of a race.
+
+## 8. Results
 
 Current labels, one seed, best epoch on the validation set.
 
@@ -110,7 +127,7 @@ Current labels, one seed, best epoch on the validation set.
 
 Reading: the models learn the task on a track they have seen but transfer poorly to a new one (0.78 → 0.40). With 5 training tracks, one player and most runs on a single track, the gap comes from the lack of variety in the data rather than from the architecture; the next step is to retrain on all the team's runs. On the new track the four image models are within noise of each other (one seed: differences of about 0.02 are not meaningful): more frames (M2, M3) or a pretrained encoder (M4) do not help yet. M4 has the lowest angle error but also the lowest steering accuracy (`act_steer` 0.59, against 0.73 for M1). M3 was trained for 8 epochs instead of 15 because it is slower; with the cosine schedule this changes the whole learning-rate curve, not only the stopping point, so its row is not a like-for-like comparison.
 
-## 8. Limitations
+## 9. Limitations
 
 - The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; the final numbers come from the test tracks, evaluated once at the end.
 - One validation track (Ghost Valley 2), recorded by one player with clean runs only so far: few wrong-way frames, so the `wrong_way` scores are not meaningful until the planned messy runs are recorded.
