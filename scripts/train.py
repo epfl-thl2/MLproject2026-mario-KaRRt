@@ -3,8 +3,11 @@
     .venv/bin/python scripts/train.py --model constant
     .venv/bin/python scripts/train.py --model cnn --n-stack 1
     .venv/bin/python scripts/train.py --model cnn --n-stack 4
+    .venv/bin/python scripts/train.py --model gru --n-stack 8
+    .venv/bin/python scripts/train.py --model pretrained --encoder resnet18
 
-M0 = constant baseline, M1 = CNN on 1 frame, M2 = CNN on 4 frames. By default (--split tracks) the
+M0 = constant baseline, M1 = CNN on 1 frame, M2 = CNN on 4 stacked frames, M3 = CNN per frame + GRU,
+M4 = frozen ImageNet encoder + trained heads (smk/models.py). By default (--split tracks) the
 model trains on the train tracks of configs/splits.json and is validated on the val tracks; runs on
 the test tracks are never loaded. --split runs validates on chosen runs of the train tracks:
 
@@ -33,7 +36,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 from smk import splits  # noqa: E402
 from smk.dataset import (REPO, TURN_CLASSES, Run, find_runs, load_runs, split_by_run,  # noqa: E402
                          split_by_track_lists)
-from smk.models import HEADS, MAIN_HEAD, ConstantBaseline, SmallCNN, count_parameters  # noqa: E402
+from smk.models import ENCODERS, HEADS, MAIN_HEAD, MODELS, build_model, count_parameters  # noqa: E402
 from smk.training import TrainConfig, fit, seed_everything  # noqa: E402
 
 log = logging.getLogger("train")
@@ -42,10 +45,12 @@ log = logging.getLogger("train")
 def parse_args() -> tuple[TrainConfig, argparse.Namespace]:
     defaults = TrainConfig()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--model", choices=["constant", "cnn"], default=defaults.model)
-    p.add_argument("--n-stack", type=int, default=defaults.n_stack, help="frames stacked as input")
-    p.add_argument("--width", type=int, default=defaults.width, help="channels of the first conv layer")
+    p.add_argument("--model", choices=MODELS, default=defaults.model)
+    p.add_argument("--n-stack", type=int, default=defaults.n_stack, help="frames per sample (history)")
+    p.add_argument("--width", type=int, default=defaults.width, help="cnn / gru: channels of the first conv layer")
     p.add_argument("--dropout", type=float, default=defaults.dropout)
+    p.add_argument("--hidden", type=int, default=defaults.hidden, help="gru: hidden size; pretrained: MLP size")
+    p.add_argument("--encoder", choices=ENCODERS, default=defaults.encoder, help="pretrained: ImageNet encoder")
     p.add_argument("--epochs", type=int, default=defaults.epochs)
     p.add_argument("--batch-size", type=int, default=defaults.batch_size)
     p.add_argument("--lr", type=float, default=defaults.lr)
@@ -129,7 +134,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         datefmt="%H:%M:%S")
     seed_everything(cfg.seed)
-    name = args.name or f"{cfg.model}-s{cfg.n_stack}-{dt.datetime.now():%Y%m%d-%H%M%S}"
+    label = cfg.encoder if cfg.model == "pretrained" else cfg.model
+    name = args.name or f"{label}-s{cfg.n_stack}-{dt.datetime.now():%Y%m%d-%H%M%S}"
 
     train_runs, val_runs = load_split(cfg)
     for part, part_runs in (("train", train_runs), ("val", val_runs)):
@@ -137,10 +143,7 @@ def main() -> None:
         log.info("%s: %d runs, %d samples | %s", part, len(part_runs), sum(len(r) for r in part_runs),
                  ", ".join(f"{t} {n}" for t, n in per_track))
 
-    if cfg.model == "constant":
-        model = ConstantBaseline(train_runs, HEADS)
-    else:
-        model = SmallCNN(cfg.n_stack, cfg.width, cfg.dropout, HEADS)
+    model = build_model(cfg, train_runs)
     log.info("model %s, %d trainable parameters", cfg.model, count_parameters(model))
 
     out_dir, ckpt_dir = REPO / "runs" / "train" / name, REPO / "checkpoints" / name

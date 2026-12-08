@@ -1,6 +1,6 @@
 # Training and baselines
 
-*Code: `smk/models.py`, `smk/training.py`, `scripts/train.py`. Tests: `tests/test_training.py` (synthetic runs).*
+*Code: `smk/models.py`, `smk/training.py`, `scripts/train.py`. Tests: `tests/test_training.py` (synthetic runs, random weights).*
 
 Implements the first baselines of §3 Q4–Q5 of the [technical assessment](01_technical_assessment.md) on the samples of [04_dataset.md](04_dataset.md).
 
@@ -8,9 +8,11 @@ Implements the first baselines of §3 Q4–Q5 of the [technical assessment](01_t
 .venv/bin/python scripts/train.py --model constant
 .venv/bin/python scripts/train.py --model cnn --n-stack 1
 .venv/bin/python scripts/train.py --model cnn --n-stack 4
+.venv/bin/python scripts/train.py --model gru --n-stack 8
+.venv/bin/python scripts/train.py --model pretrained --encoder resnet18
 ```
 
-These train M0, M1 and M2 on the train tracks of the frozen split (`configs/splits.json`) and validate on its val tracks; see §3.
+These train M0 to M4 on the train tracks of the frozen split (`configs/splits.json`) and validate on its val tracks; see §3.
 
 ## 1. Models
 
@@ -19,8 +21,10 @@ These train M0, M1 and M2 on the train tracks of the frozen split (`configs/spli
 | **M0** `ConstantBaseline` | none | Training majority class (class heads), majority value (binary heads), mean (regression heads). The floor every model must beat. |
 | **M1** `SmallCNN(n_stack=1)` | 1 frame, 3 × 56 × 128 | 4 stride-2 conv blocks (5×5 then 3×3, 32-64-128-128 channels, BatchNorm, ReLU) → global average pooling → dropout → heads. ~0.25 M parameters. |
 | **M2** `SmallCNN(n_stack=4)` | 4 frames, 12 × 56 × 128 | Same network; only the first layer differs. Consecutive 15 Hz frames show motion (speed, rotation, drift). |
+| **M3** `RecurrentCNN(n_stack=8)` | 8 frames (0.5 s) | The M1 encoder applied to each frame separately (shared weights), a GRU (hidden 128) over the 8 feature vectors, its last state → heads. Unlike M2, which mixes the frames in its first layer, it can use a longer history. |
+| **M4** `PretrainedEncoder` | 1 frame (or more), upsampled to 112 × 256 | Frozen ImageNet encoder (`--encoder resnet18` or `mobilenet_v3_small`, torchvision weights, BatchNorm kept in eval mode), ImageNet normalisation. The last feature map keeps its spatial layout (no global pooling, so the heads see *where* the road is): a trained 1×1 conv reduces it to 32 channels on a 4 × 8 grid → MLP (128) → heads. Only these layers train, which suits a small dataset. The weights are downloaded once by torchvision. |
 
-M3 (CNN → GRU) and M4 (frozen pretrained encoder) follow the same multi-head interface.
+All models share the multi-head interface and are built from the training config by `smk.models.build_model`.
 
 ## 2. Heads and losses
 
@@ -86,28 +90,31 @@ runs/train/<name>/      config.json, metrics.jsonl (one line per epoch), summary
 checkpoints/<name>/     best.pt  {"model": state_dict, "config": ..., "epoch": ...}
 ```
 
-Default name: `<model>-s<n_stack>-<timestamp>`, e.g. `cnn-s4-20261125-143000`.
+Default name: `<model>-s<n_stack>-<timestamp>`, e.g. `cnn-s4-20261125-143000` (`<model>` is the encoder name for M4).
 
 ## 7. Results
 
 Current labels, one seed, best epoch on the validation set.
 
-**Track split**: trained on the 7 training tracks, validated on Ghost Valley 2, a track never seen in training.
+**Track split**: validated on Ghost Valley 2 (3 runs), a track never seen in training. Trained on one player's runs only (the team's runs on the Drive were not included yet): 36 runs on 5 of the 7 training tracks (Mario Circuit 1, Donut Plains 1, Ghost Valley 1, Choco Island 1, Bowser Castle 2), 23 of them on Mario Circuit 1. Bowser Castle 1 and 3 had no runs yet.
 
-| Model | F1@16 | F1@32 | Warning F1 | Angle MAE@16 |
-|---|---|---|---|---|
-| M0 constant | 0.13 | 0.07 | 0.00 | 35.3° |
-| M1 SmallCNN, 1 frame | 0.40 | 0.39 | 0.46 | 29.6° |
-| M2 SmallCNN, 4 frames | 0.38 | 0.38 | 0.46 | 28.2° |
+| Model | Epochs | F1@16 | F1@32 | Warning F1 | Angle MAE@16 |
+|---|---|---|---|---|---|
+| M0 constant | – | 0.13 | 0.07 | 0.00 | 35.3° |
+| M1 SmallCNN, 1 frame | 15 | 0.40 | 0.39 | 0.46 | 29.6° |
+| M2 SmallCNN, 4 frames | 15 | 0.38 | 0.38 | 0.46 | 28.2° |
+| M3 RecurrentCNN, 8 frames | 8 | 0.38 | 0.39 | 0.36 | 29.0° |
+| M4 frozen ResNet-18, 1 frame | 15 | 0.39 | 0.37 | 0.48 | 27.2° |
 
 **Seen-track control**: M2 with `--split runs`, validated on 3 held-out runs of Mario Circuit 1, a track that is also in training: F1@16 0.78, F1@32 0.83, warning F1 0.80, angle MAE@16 12.8°.
 
-Reading: the models learn the task on a track they have seen but transfer poorly to a new one (0.78 → 0.40). With only 7 training tracks, the gap comes from the lack of track variety rather than from the architecture. Stacking 4 frames (M2) does not beat a single frame (M1) on the new track; with one seed, differences of about 0.02 are within noise.
+Reading: the models learn the task on a track they have seen but transfer poorly to a new one (0.78 → 0.40). With 5 training tracks, one player and most runs on a single track, the gap comes from the lack of variety in the data rather than from the architecture; the next step is to retrain on all the team's runs. On the new track the four image models are within noise of each other (one seed: differences of about 0.02 are not meaningful): more frames (M2, M3) or a pretrained encoder (M4) do not help yet. M4 has the lowest angle error but also the lowest steering accuracy (`act_steer` 0.59, against 0.73 for M1). M3 was trained for 8 epochs instead of 15 because it is slower; with the cosine schedule this changes the whole learning-rate curve, not only the stopping point, so its row is not a like-for-like comparison.
 
 ## 8. Limitations
 
 - The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; the final numbers come from the test tracks, evaluated once at the end.
 - One validation track (Ghost Valley 2), recorded by one player with clean runs only so far: few wrong-way frames, so the `wrong_way` scores are not meaningful until the planned messy runs are recorded.
 - Label version: the results above use the current labels (thresholds scaled with the horizon, see [03_labels.md](03_labels.md)). The earlier single-track numbers (macro-F1 ≈ 0.81 on Mario Circuit 1) used the first version, with the same 15° / 60° thresholds at every horizon, and are not comparable. The labels will be regenerated (`make_labels.py`) once the line-match fix (#14) is merged, and the table above updated. Classes absent from a validation set show `n/a` and are left out of macro-F1.
+- M4 receives the 2×-pooled frames upsampled back to 112 × 256, so the ResNet sees an interpolated image rather than the real pixels. Loading the frames at full resolution (`factor=1`, `upsample=1`) would fix this but keeps 4× more pixels in memory (all frames are loaded at once), so it is left for later.
 - Loss weights, width and epochs are first choices, not tuned.
 - GPU kernels (mps / cuda) are not bit-for-bit deterministic; small run-to-run differences are expected.

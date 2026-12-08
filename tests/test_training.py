@@ -7,7 +7,8 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from smk.dataset import IGNORE, Run  # noqa: E402
-from smk.models import HEADS, MAIN_HEAD, ConstantBaseline, Head, SmallCNN  # noqa: E402
+from smk.models import (HEADS, MAIN_HEAD, ConstantBaseline, Head, PretrainedEncoder, RecurrentCNN,  # noqa: E402
+                        SmallCNN, build_model, count_parameters)
 from smk.training import (MAX_POS_WEIGHT, TrainConfig, binary_metrics, class_metrics, evaluate,  # noqa: E402
                           fit, make_balancing, masked_loss, positive_weight, seed_everything,
                           total_loss)
@@ -122,6 +123,62 @@ def test_small_cnn_output_shapes(n_stack):
         assert out[h.name].shape == ((2, h.n_classes) if h.kind == "class" else (2,))
 
 
+def assert_head_shapes(out, batch):
+    for h in HEADS:
+        assert out[h.name].shape == ((batch, h.n_classes) if h.kind == "class" else (batch,))
+
+
+def test_recurrent_cnn_output_shapes_and_order():
+    model = RecurrentCNN(n_stack=3, width=8, hidden=16).eval()
+    x = torch.rand(2, 9, 56, 128)
+    assert_head_shapes(model(x), 2)
+    reversed_frames = x.reshape(2, 3, 3, 56, 128).flip(1).reshape(2, 9, 56, 128)
+    assert not torch.allclose(model(x)[MAIN_HEAD], model(reversed_frames)[MAIN_HEAD])   # order matters
+
+
+@pytest.mark.parametrize("encoder", ["resnet18", "mobilenet_v3_small"])
+def test_pretrained_encoder_is_frozen(encoder):
+    pytest.importorskip("torchvision")
+    model = PretrainedEncoder(encoder, n_stack=2, hidden=16, pretrained=False)
+    assert_head_shapes(model(torch.rand(2, 6, 56, 128)), 2)
+    assert not any(p.requires_grad for p in model.encoder.parameters())
+    trained = (model.reduce, model.mlp, model.head)
+    assert count_parameters(model) == sum(p.numel() for m in trained for p in m.parameters())
+    model.train()
+    assert model.mlp.training and not model.encoder.training     # BatchNorm statistics stay fixed
+
+
+def test_pretrained_encoder_keeps_batchnorm_statistics_from_construction():
+    """A forward pass before any train() / eval() call must not update the frozen statistics."""
+    pytest.importorskip("torchvision")
+    model = PretrainedEncoder("resnet18", hidden=16, pretrained=False)
+    norms = [m for m in model.encoder.modules() if isinstance(m, torch.nn.BatchNorm2d)]
+    before = [m.running_mean.clone() for m in norms]
+    model(torch.rand(2, 3, 56, 128))
+    assert all(torch.equal(m.running_mean, b) for m, b in zip(norms, before))
+
+
+def test_pretrained_encoder_sees_where_things_are():
+    """Global pooling would make a left-right flip invisible to the heads; the spatial grid does not."""
+    pytest.importorskip("torchvision")
+    torch.manual_seed(0)
+    model = PretrainedEncoder("resnet18", hidden=16, pretrained=False).eval()
+    x = torch.zeros(1, 3, 56, 128)
+    x[..., :32] = 1.0                                             # bright block on the left
+    assert not torch.allclose(model(x)[MAIN_HEAD], model(x.flip(-1))[MAIN_HEAD])
+
+
+@pytest.mark.parametrize("name,n_stack", [("cnn", 4), ("gru", 3), ("pretrained", 1)])
+def test_build_model(name, n_stack):
+    if name == "pretrained":
+        pytest.importorskip("torchvision")
+    cfg = TrainConfig(model=name, n_stack=n_stack, width=8, hidden=16)
+    model = build_model(cfg, pretrained=False)
+    assert_head_shapes(model(torch.rand(1, 3 * n_stack, 56, 128)), 1)
+    with pytest.raises(ValueError, match="training runs"):
+        build_model(TrainConfig(model="constant"))
+
+
 def test_constant_baseline_predicts_majority():
     runs = make_runs()
     model = ConstantBaseline(runs)
@@ -159,6 +216,14 @@ def test_fit_writes_outputs(tmp_path):
     lines = (tmp_path / "out" / "metrics.jsonl").read_text().splitlines()
     summary = json.loads((tmp_path / "out" / "summary.json").read_text())
     assert len(lines) == 2 and summary["val_runs"] == ["run2"]
+
+
+def test_fit_gru(tmp_path):
+    runs = make_runs()
+    cfg = TrainConfig(model="gru", n_stack=2, epochs=1, batch_size=16, width=8, hidden=16, device="cpu")
+    val = fit(build_model(cfg), runs[:2], runs[2:], cfg, tmp_path / "out", tmp_path / "ckpt")
+    assert 0.0 <= val[MAIN_HEAD]["macro_f1"] <= 1.0
+    assert json.loads((tmp_path / "out" / "config.json").read_text())["model"] == "gru"
 
 
 def test_fit_constant_baseline(tmp_path):
