@@ -62,14 +62,14 @@ VAL=(20261124-153813 20261124-164733 20261124-183442)
 **Track balance.** The training runs are unevenly spread over tracks (Mario Circuit 1: 23 of 36 runs, about 60 % of the samples on Dec 3), so the model can learn that track's look more than turns in general. Two options, to compare against the unbalanced default:
 
 - `--max-runs-per-track N`: keep at most N training runs per track (a random subset drawn with `--seed`; validation runs are never capped). Equal data per track, but fewer samples.
-- `--balance-tracks`: keep every run but draw the samples of each epoch so every training track counts the same (`WeightedRandomSampler`, with replacement). The loss class weights are still computed on the unweighted training frames.
+- `--balance-tracks`: keep every run but draw the samples of each epoch so every training track counts the same (`WeightedRandomSampler`, with replacement). The loss class weights and positive weights are computed on that same balanced distribution, so they match the class mix the model actually sees.
 
 ```bash
 .venv/bin/python scripts/train.py --model cnn --n-stack 4 --max-runs-per-track 4
 .venv/bin/python scripts/train.py --model cnn --n-stack 4 --balance-tracks
 ```
 
-**Players.** By default every player folder under `data/raw/` is used, including the `bot` runs of `scripts/autorecord.py`. `--players rita kenza rihab` keeps only those players' runs (training and validation), e.g. to compare training with and without bot data; run names and labels show the selection (`cnn-s4-kenza+rihab+rita`).
+**Players.** By default every player folder under `data/raw/` is used, including the `bot` runs of `scripts/autorecord.py`. `--players rita kenza rihab` trains only on those players' runs, e.g. to compare training with and without bot data; run names and labels show the selection (`cnn-s4-kenza+rihab+rita`). Validation is the same whatever `--players` is: every human player's runs on the validation track(s), never the bot's, so the compared models are scored on the same runs.
 
 ## 4. Seeds and comparison
 
