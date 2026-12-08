@@ -79,7 +79,7 @@ done
 .venv/bin/python scripts/cross_validate.py --tag m2 --seeds 0 1 2 --model cnn --n-stack 4 --epochs 8
 ```
 
-Options other than `--tag`, `--seeds` and `--tracks` go to `train.py`. Output: a Markdown table in the terminal and `runs/cv/<tag>.md` / `.json`. Runs are named `cv-<tag>-<track>-s<seed>` and reused if finished, so an interrupted run resumes. Cost: (tracks × seeds) trainings, e.g. 6 × 3 = 18; the best validation epoch usually comes early, so `--epochs 8` keeps it to about an hour for M1 / M2 on an M3 Mac.
+Options other than `--tag`, `--seeds` and `--tracks` go to `train.py`. Output: a Markdown table in the terminal and `runs/cv/<tag>.md` / `.json`. Runs are named `cv-<tag>-<track>-s<seed>` and reused if finished, so an interrupted run resumes. Cost: (tracks × seeds) trainings, e.g. 6 × 3 = 18; the best validation epoch usually comes early, so `--epochs 8` keeps it to about an hour for M1 / M2 on an M3 Mac. Use the same `--epochs` for every model (8 for M1 to M4) so the comparison is like-for-like, unlike the single runs of §8 where M3 had fewer epochs.
 
 ## 5. Metrics
 
