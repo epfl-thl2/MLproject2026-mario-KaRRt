@@ -1,8 +1,8 @@
 {
   "frozen_on": "2026-11-26",
   "note": "Frozen before multi-track experiments. Test tracks are not used for training, model selection or tuning until the final evaluation.",
-  "changes": ["2026-12-02: BowserCastle1 and BowserCastle3 added to train (new references from human laps); val and test unchanged."],
-  "train_tracks": ["MarioCircuit1", "DonutPlains1", "GhostValley1", "ChocoIsland1", "BowserCastle1", "BowserCastle2", "BowserCastle3"],
+  "changes": ["2026-12-02: BowserCastle1 and BowserCastle3 added to train (new references from human laps); val and test unchanged.", "2026-12-08: DonutPlains2, MarioCircuit3 and MarioCircuit4 added to train (references from human laps: DonutPlains2 from Rita's lap of Dec 2, MarioCircuit3 and MarioCircuit4 from her laps of Dec 8); val and test unchanged. ChocoIsland2 and KoopaBeach1 left out: no lap reached 95 % on road (sand / mud next to the road)."],
+  "train_tracks": ["MarioCircuit1", "DonutPlains1", "GhostValley1", "ChocoIsland1", "BowserCastle1", "BowserCastle2", "BowserCastle3", "DonutPlains2", "MarioCircuit3", "MarioCircuit4"],
   "val_tracks": ["GhostValley2"],
   "test_tracks": ["MarioCircuit2", "VanillaLake1"],
   "players": ["kenza", "rita", "rihab"]
