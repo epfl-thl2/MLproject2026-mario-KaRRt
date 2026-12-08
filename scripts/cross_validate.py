@@ -2,7 +2,9 @@
 
     .venv/bin/python scripts/cross_validate.py --tag m2 --seeds 0 1 2 --model cnn --n-stack 4 --epochs 8
 
-Every train and val track that has recorded runs is held out in turn: the model trains on the
+Every train and val track that has human runs is held out in turn (validation never uses bot
+runs, and --players only selects the training runs, so every configuration is scored on the same
+runs): the model trains on the
 other tracks and is validated on it (scripts/train.py --holdout-track), once per seed. The test
 tracks are never used. Options other than --tag, --seeds and --tracks go to train.py unchanged.
 
@@ -20,24 +22,10 @@ import sys
 from collections import Counter
 
 from smk import splits
-from smk.dataset import REPO, find_runs
+from smk.dataset import BOT_PLAYER, REPO, find_runs
 from smk.results import TRAIN_DIR, cross_validation, format_cross_validation, load_results
 
 RESERVED = ("--holdout-track", "--seed", "--name", "--split", "--val-runs")
-
-
-def option_values(args: list[str], name: str) -> list[str] | None:
-    """Values given to a train.py option, e.g. ``--players rita kenza`` -> ["rita", "kenza"]."""
-    values = []
-    for i, arg in enumerate(args):
-        if arg.startswith(f"{name}="):
-            values.append(arg.split("=", 1)[1])
-        elif arg == name:
-            for value in args[i + 1:]:
-                if value.startswith("--"):
-                    break
-                values.append(value)
-    return values or None
 
 
 def main() -> None:
@@ -45,22 +33,21 @@ def main() -> None:
                                 allow_abbrev=False)    # so a train.py option is never read as one of ours
     p.add_argument("--tag", required=True, help="short name of the configuration, e.g. m2")
     p.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
-    p.add_argument("--tracks", nargs="+", help="held-out tracks (default: every train / val track with runs)")
+    p.add_argument("--tracks", nargs="+", help="held-out tracks (default: every train / val track with human runs)")
     args, train_args = p.parse_known_args()
     reserved = [a for a in train_args if a.split("=")[0] in RESERVED]
     if reserved:
         p.error(f"{reserved} are set by the cross-validation itself")
 
     pool = splits.tracks("train") + splits.tracks("val")
-    players = option_values(train_args, "--players")       # count only the runs train.py will load
-    runs_per_track = Counter(f.track for f in find_runs(tracks=pool, players=players))
+    runs_per_track = Counter(f.track for f in find_runs(tracks=pool) if f.player != BOT_PLAYER)   # validation runs
     tracks = args.tracks or [t for t in pool if runs_per_track[t]]
     unknown = [t for t in tracks if t not in pool]
     if unknown:
         p.error(f"{unknown} are not train / val tracks {pool}")
     if len(tracks) < 2:
-        raise SystemExit(f"need runs on at least 2 tracks, found {dict(runs_per_track)}")
-    print(f"held-out tracks: {', '.join(f'{t} ({runs_per_track[t]} runs)' for t in tracks)}; "
+        raise SystemExit(f"need human runs on at least 2 tracks, found {dict(runs_per_track)}")
+    print(f"held-out tracks: {', '.join(f'{t} ({runs_per_track[t]} human runs)' for t in tracks)}; "
           f"seeds {args.seeds}; train.py {' '.join(train_args)}")
 
     names, failed = [], []

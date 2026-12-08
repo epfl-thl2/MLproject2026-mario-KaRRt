@@ -66,7 +66,8 @@ def parse_args() -> tuple[TrainConfig, argparse.Namespace]:
     p.add_argument("--max-runs-per-track", type=int, metavar="N",
                    help="keep at most N training runs per track (random subset, drawn with --seed)")
     p.add_argument("--players", nargs="+", metavar="PLAYER",
-                   help="only runs of these players (data/raw/<player>/), e.g. rita kenza rihab to leave out bot runs")
+                   help="train only on these players' runs (data/raw/<player>/), e.g. rita kenza rihab to leave out "
+                        "bot runs; validation always uses every human player's runs")
     p.add_argument("--balance-tracks", action="store_true",
                    help="sample so every training track counts the same per epoch")
     p.add_argument("--holdout-track", metavar="TRACK",

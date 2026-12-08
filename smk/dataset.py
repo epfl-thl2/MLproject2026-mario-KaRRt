@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -54,6 +55,7 @@ STEER_CLASSES = ["left", "none", "right"]       # act_steer -1 / 0 / +1 -> 0 / 1
 
 IGNORE = -100                                   # torch.nn.CrossEntropyLoss default ignore_index
 DEFAULT_STRIDE = 4                              # 60 Hz / 4 = 15 Hz
+BOT_PLAYER = "bot"                              # data/raw/bot/: autopilot runs, training only
 DEFAULT_FACTOR = 2                              # 112 x 256 -> 56 x 128
 DEFAULT_MAX_OFFSET = 10.0                       # tiles
 HUD_ROWS = 24          # full-resolution rows 0-23: lap counter + timer (rows 4-22, columns 146-240).
@@ -303,18 +305,33 @@ def split_by_track_lists(runs: list[Run], train_tracks, val_tracks) -> tuple[lis
 
 # --------------------------------------------------------------------------- statistics
 
-def class_counts(runs: list[Run], key: str = "turn_class_16", mirror: bool = False) -> np.ndarray:
+def track_frame_weights(runs: list[Run]) -> list[float]:
+    """Weight of each valid frame of each run so that every track has the same total weight:
+    1 / (valid frames on the run's track). This is the distribution ``--balance-tracks`` samples."""
+    frames_per_track = Counter()
+    for r in runs:
+        frames_per_track[r.track] += len(r)
+    return [1.0 / max(frames_per_track[r.track], 1) for r in runs]
+
+
+def class_counts(runs: list[Run], key: str = "turn_class_16", mirror: bool = False,
+                 balance_tracks: bool = False) -> np.ndarray:
     """Counts per class of a class target over valid frames; ``mirror`` = expected counts under
-    mirror augmentation with p = 0.5."""
+    mirror augmentation with p = 0.5; ``balance_tracks`` = counts under track-balanced sampling
+    (every track weighs the same, see ``track_frame_weights``)."""
     perm = CLASS_TARGETS[key]
+    run_weights = track_frame_weights(runs) if balance_tracks else [1.0] * len(runs)
     y = np.concatenate([r.targets[key][r.valid] for r in runs])
-    counts = np.bincount(y[y != IGNORE], minlength=len(perm)).astype(float)
+    w = np.concatenate([np.full(len(r), weight) for r, weight in zip(runs, run_weights)])
+    keep = y != IGNORE
+    counts = np.bincount(y[keep], weights=w[keep], minlength=len(perm)).astype(float)
     return 0.5 * (counts + counts[perm]) if mirror else counts
 
 
-def class_weights(runs: list[Run], key: str = "turn_class_16", mirror: bool = False) -> np.ndarray:
+def class_weights(runs: list[Run], key: str = "turn_class_16", mirror: bool = False,
+                  balance_tracks: bool = False) -> np.ndarray:
     """Inverse-frequency class weights with mean 1 over present classes (absent classes get 0)."""
-    counts = class_counts(runs, key, mirror)
+    counts = class_counts(runs, key, mirror, balance_tracks)
     weights = np.where(counts > 0, counts.sum() / np.maximum(counts, 1), 0.0)
     return weights / weights[counts > 0].mean()
 
