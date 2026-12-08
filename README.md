@@ -29,7 +29,7 @@ Run the commands below from the repository root. Generate the Time Trial start s
 ## Live voice copilot
 
 ```bash
-.venv/bin/python -m scripts.live
+.venv/bin/python scripts/live.py
 ```
 
 This opens Mario Circuit 1 Time Trial with guidance from the RAM oracle. Hold **X** to accelerate, steer with the **arrow keys**, and press **Esc** to quit. See the [live copilot guide](docs/08_live_copilot.md) for speech setup, checkpoints, demo recording, and verification status.

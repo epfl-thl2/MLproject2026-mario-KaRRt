@@ -1,40 +1,34 @@
 """Drive a saved Time Trial with live spoken guidance.
 
-    python -m scripts.live
-    python -m scripts.live --checkpoint checkpoints/my-run/best.pt
+    python scripts/live.py
+    python scripts/live.py --checkpoint checkpoints/my-run/model.pt
 
 Uses the recorder's driving controls (X to accelerate, arrows to steer, Esc to quit).
 """
 import argparse
-from collections import defaultdict, deque
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter, sleep
 
 import numpy as np
 import pygame
 
-from scripts.record import KEYMAP, SCALE
-from smk.dataset import DEFAULT_FACTOR, DEFAULT_STRIDE, black_out_hud, downsample
-from smk.env import GAME_MODE_RACE, REPO, TOP_HALF_ROWS, action, list_states, make_env, physics_map
-from smk.guidance import MIN_GAP, GuidancePolicy, Message, Perception, TONE_SPEC, TOKENS, Token, speech_duration
+from smk.controls import KEYMAP, SCALE
+from smk.dataset import DEFAULT_STRIDE
+from smk.env import GAME_MODE_RACE, action, list_states, make_env, physics_map
+from smk.guidance import MIN_GAP, GuidancePolicy, Message, TONE_SPEC, speech_duration
 from smk.oracle import OracleLabeler
 from smk.reference import Reference
+from smk.speech import AUDIO_RATE, FINISH, GO, LAP_CUES, load_speech, speech_command
 
 FPS = 60
-AUDIO_RATE = 22050
 START_PHASE_OFFSET = 0x3A
 COUNTDOWN_PHASE, GO_PHASE = 4, 6
 FIRST_LAP = 128
-GO = Token("GO", 0, "Go!")
-LAP_CUES = tuple(Token(f"LAP_{n}", 4, f"Lap {word} complete!")
-                 for n, word in enumerate(("one", "two", "three", "four"), start=1))
-FINISH = Token("FINISH", 0, "Lap five complete. Finish!")
 TIME_TRIAL_FINISHED_LAP = FIRST_LAP + len(LAP_CUES) + 1
 # White pixels in the native 6 x 11 HUD numerals, packed leftmost pixel first.
 TIMER_DIGITS = {rows: str(digit) for digit, rows in enumerate((
@@ -67,109 +61,27 @@ def read_hud_time(obs):
 
 
 class Vision:
-    """Adapt a training CNN checkpoint to the live guidance interface."""
+    """Add frame-difference movement detection to Predictor's perception."""
 
     def __init__(self, path):
         import torch
-        from smk.models import SmallCNN
+        from smk.inference import Predictor, preprocess
 
-        self.torch = torch
         torch.set_num_threads(1)
-        checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-        config = checkpoint["config"]
-        if config["model"] != "cnn":
-            raise ValueError("live vision requires a SmallCNN (M1 or M2) checkpoint")
-        self.model = SmallCNN(n_stack=config["n_stack"], width=config["width"])
-        self.model.load_state_dict(checkpoint["model"])
-        self.model.eval()
-        self.frames = deque(maxlen=config["n_stack"])
+        self.predictor = Predictor(path)
+        self.preprocess = preprocess
+        self.previous = None
 
     def reset(self):
-        self.frames.clear()
+        self.predictor.reset()
+        self.previous = None
 
     def __call__(self, obs, t):
-        frame = downsample(black_out_hud(obs[None, :TOP_HALF_ROWS].copy()), DEFAULT_FACTOR)[0]
-        previous = self.frames[-1] if self.frames else frame
+        frame = self.preprocess(obs, self.predictor.factor)
         # Ignore the HUD and require an average RGB change of one intensity level.
-        moving = np.abs(frame.astype(np.int16) - previous).mean() > 1.0
-        while len(self.frames) < self.frames.maxlen:
-            self.frames.append(frame)
-        self.frames.append(frame)
-        frames = self.torch.from_numpy(np.stack(self.frames)).permute(0, 3, 1, 2)
-        x = frames.reshape(1, -1, *frame.shape[:2]).float().div_(255.0)
-        with self.torch.inference_mode():
-            out = self.model(x)
-        return Perception(
-            t=t,
-            turn_class_8=int(out["turn_class_8"].argmax()),
-            turn_class_16=int(out["turn_class_16"].argmax()),
-            turn_class_32=int(out["turn_class_32"].argmax()),
-            warning_p=float(out["turn_warning"].sigmoid().item()),
-            wrong_way_p=float(out["wrong_way"].sigmoid().item()),
-            road_margin=float(out["road_margin"].item()),
-            moving=bool(moving),
-        )
-
-
-def speech_command(text, path, piper_model):
-    if piper_model is not None:
-        return [sys.executable, "-m", "piper", "-m", str(piper_model),
-                "-f", str(path), "--", text]
-    return ["say", "--file-format=WAVE", "--data-format=LEI16@22050",
-            "-o", str(path), text]
-
-
-def load_speech(piper_model=None, tones=False):
-    """Load cached speech and generate missing clips before opening the game window."""
-    cache = REPO / "runs" / "speech-cache"
-    cache.mkdir(parents=True, exist_ok=True)
-    if piper_model is not None:
-        piper_model = piper_model.resolve(strict=True)
-        config = piper_model.with_suffix(piper_model.suffix + ".json")
-        voice_version = [str(piper_model.stat().st_mtime_ns), str(config.stat().st_mtime_ns)]
-    else:
-        voice_version = []
-    sounds = {}
-    generating = False
-    for token in (*TOKENS.values(), GO, *LAP_CUES, FINISH):
-        name = token.name
-        if tones and name in TONE_SPEC:
-            continue
-        cache_key = speech_command(token.text, "", piper_model) + voice_version
-        digest = sha256("\0".join(cache_key).encode()).hexdigest()[:16]
-        path = cache / f"{name}-{digest}.wav"
-        try:
-            sound = pygame.mixer.Sound(file=str(path))
-            if any(sound.get_raw()):
-                sounds[name] = trim_go_silence(sound) if name == GO.name else sound
-                continue
-        except (FileNotFoundError, pygame.error):
-            pass
-        if not generating:
-            print("Preparing missing voice clips for this and future launches…", flush=True)
-            generating = True
-        with TemporaryDirectory(dir=cache) as temp:
-            clip = Path(temp) / "speech.wav"
-            subprocess.run(speech_command(token.text, clip, piper_model), check=True)
-            sound = pygame.mixer.Sound(file=str(clip))
-            if not any(sound.get_raw()):
-                if piper_model is not None:
-                    raise ValueError("Piper generated a silent clip")
-                print(f"say generated a silent clip for {name}. Using live speech for this cue.",
-                      flush=True)
-                continue
-            sounds[name] = trim_go_silence(sound) if name == GO.name else sound
-            clip.replace(path)
-    return sounds
-
-
-def trim_go_silence(sound):
-    samples = np.frombuffer(sound.get_raw(), dtype="<i2").reshape(-1, 2)
-    onset = np.flatnonzero(np.any(np.abs(samples.astype(np.int32)) >= 128, axis=1))
-    if not onset.size:
-        return sound
-    start = max(0, onset[0] - AUDIO_RATE // 200)
-    return pygame.mixer.Sound(buffer=samples[start:].tobytes())
+        moving = self.previous is not None and np.abs(frame.astype(np.int16) - self.previous).mean() > 1.0
+        self.previous = frame
+        return self.predictor.perception(obs, t, moving=bool(moving))
 
 
 def make_tone(pan, frequency, beeps, duration):
@@ -422,7 +334,8 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--state", default="MarioCircuit1.TimeTrial", choices=list_states())
-    parser.add_argument("--checkpoint", type=Path, help="training best.pt; defaults to RAM oracle")
+    parser.add_argument("--checkpoint", type=Path,
+                        help="exported model.pt; defaults to RAM oracle")
     parser.add_argument("--piper-model", type=Path, help="Piper .onnx voice with adjacent .onnx.json")
     parser.add_argument("--demo", type=Path, help="save gameplay and speech as an MP4 (requires ffmpeg)")
     parser.add_argument("--tones", action="store_true", help="use stereo tones for immediate steering cues")

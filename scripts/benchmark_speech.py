@@ -1,6 +1,6 @@
 """Compare uncached speech synthesis and inspect clip onset.
 
-Run with python -m scripts.benchmark_speech --piper-model /path/to/voice.onnx.
+Run with python scripts/benchmark_speech.py --piper-model /path/to/voice.onnx.
 """
 import argparse
 from pathlib import Path
@@ -11,8 +11,8 @@ import wave
 
 import numpy as np
 
-from scripts.live import speech_command
 from smk.guidance import TOKENS
+from smk.speech import speech_command
 
 CUES = ("LEFT_NOW", "BACK_RIGHT", "WRONG_WAY", "SHARP_LEFT_SOON")
 
