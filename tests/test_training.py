@@ -148,6 +148,16 @@ def test_pretrained_encoder_is_frozen(encoder):
     assert model.mlp.training and not model.encoder.training     # BatchNorm statistics stay fixed
 
 
+def test_pretrained_encoder_keeps_batchnorm_statistics_from_construction():
+    """A forward pass before any train() / eval() call must not update the frozen statistics."""
+    pytest.importorskip("torchvision")
+    model = PretrainedEncoder("resnet18", hidden=16, pretrained=False)
+    norms = [m for m in model.encoder.modules() if isinstance(m, torch.nn.BatchNorm2d)]
+    before = [m.running_mean.clone() for m in norms]
+    model(torch.rand(2, 3, 56, 128))
+    assert all(torch.equal(m.running_mean, b) for m, b in zip(norms, before))
+
+
 def test_pretrained_encoder_sees_where_things_are():
     """Global pooling would make a left-right flip invisible to the heads; the spatial grid does not."""
     pytest.importorskip("torchvision")
