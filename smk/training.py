@@ -214,6 +214,7 @@ class TrainConfig:
     max_runs_per_track: int | None = None   # keep at most this many training runs per track
     balance_tracks: bool = False        # sample so every training track counts the same per epoch
     players: list[str] | None = None    # train only on these players' runs (folder names, e.g. "rita", "bot")
+    train_tracks: list[str] | None = None   # train only on these train tracks (all by default)
     val_runs: list[str] = field(default_factory=list)
 
 
@@ -238,6 +239,13 @@ def load_split(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
 
 def _split_runs(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
     train_tracks, val_tracks = splits.tracks("train"), splits.tracks("val")
+    if cfg.train_tracks:                      # a subset, e.g. to measure the effect of the number of tracks
+        unknown = sorted(set(cfg.train_tracks) - set(train_tracks))
+        if unknown:
+            raise ValueError(f"{unknown} are not train tracks {train_tracks}")
+        if cfg.holdout_track:
+            raise ValueError("train_tracks and holdout_track cannot be combined")
+        train_tracks = [t for t in train_tracks if t in cfg.train_tracks]
     if cfg.holdout_track:
         pool = train_tracks + val_tracks
         if cfg.split != "tracks":

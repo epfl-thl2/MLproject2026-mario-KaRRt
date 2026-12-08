@@ -323,6 +323,15 @@ def test_fit_with_track_balancing(tmp_path):
     assert 0.0 <= val[MAIN_HEAD]["macro_f1"] <= 1.0
 
 
+def test_load_split_trains_on_a_subset_of_the_train_tracks(three_tracks):
+    train, val = load_split(TrainConfig(train_tracks=["B"]))
+    assert tracks_of(train) == ["B"] and tracks_of(val) == ["C"]               # validation unchanged
+    with pytest.raises(ValueError, match="not train tracks"):
+        load_split(TrainConfig(train_tracks=["C"]))                            # the val track
+    with pytest.raises(ValueError, match="combined"):
+        load_split(TrainConfig(train_tracks=["B"], holdout_track="A"))
+
+
 def test_players_select_the_training_runs_only(three_tracks):
     train, val = load_split(TrainConfig())
     assert "bot" in {r.player for r in train} and {r.player for r in val} == {"p", "q"}   # never the bot
