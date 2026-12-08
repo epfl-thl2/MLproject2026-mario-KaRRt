@@ -8,7 +8,7 @@ torch = pytest.importorskip("torch")
 
 from smk.dataset import HUD_ROWS  # noqa: E402
 from smk.guidance import Perception  # noqa: E402
-from smk.inference import Predictor, export, preprocess  # noqa: E402
+from smk.inference import MOVING_DIFF, Predictor, export, preprocess  # noqa: E402
 from smk.models import HEADS, Head, build_model  # noqa: E402
 from smk.training import TrainConfig  # noqa: E402
 
@@ -97,3 +97,18 @@ def test_predictor_uses_the_pooling_factor_stored_in_the_file(tmp_path):
     with torch.no_grad():
         expected = torch.softmax(net(x)["turn_class_16"][0], -1).numpy()
     assert np.allclose(out["turn_class_16"], expected, atol=1e-5)
+
+
+def test_moving_comes_from_frame_differences(tmp_path):
+    ckpt, _ = save_checkpoint(tmp_path, model="cnn", n_stack=2)
+    predictor = Predictor(export(ckpt, tmp_path / "model.pt"))
+    assert not predictor.perception(screen(100), t=0).moving            # first frame: nothing to compare
+    assert not predictor.perception(screen(100), t=0.1).moving          # static screen (countdown)
+    small = screen(100)
+    small[112:] = 200                                                   # the course map is not model input
+    assert not predictor.perception(small, t=0.2).moving
+    assert predictor.motion == 0
+    assert predictor.perception(screen(100 + 2 * int(MOVING_DIFF) + 2), t=0.3).moving
+    assert not predictor.perception(screen(0), t=0.4, moving=False).moving   # the caller can override
+    predictor.reset()
+    assert predictor.motion is None and not predictor.perception(screen(0), t=0).moving
