@@ -12,12 +12,13 @@ human runs:
     python scripts/make_labels.py data/raw/bot
     python scripts/rerender.py data/raw/bot --stride 4
 
-Driving (smk/bot.py): Kenza's autopilot (with settings drawn per run, so runs differ even
-without mistakes), a line follower that takes over whenever the kart is off
-the road or going the wrong way, and random mistakes about every ``--mistakes-every`` seconds
-(drift to an edge, coast, U-turn and drive the wrong way), flagged like Tab. A run ends after
-``--laps`` laps, after ``--max-seconds``, or when the kart stops making progress (then it is
-discarded). Each run's seed is in its name, so a run can be reproduced.
+Driving (smk/bot.py): Kenza's autopilot (consecutive seeds use different settings, so runs differ
+even without mistakes), a line follower that takes over whenever the kart is off the road or going
+the wrong way, and random mistakes about every ``--mistakes-every`` seconds (drift to an edge, coast,
+U-turn and drive the wrong way), flagged like Tab. A run ends after ``--laps`` laps, after
+``--max-seconds``, or when the kart stops making progress. It is discarded when it got stuck,
+finished no lap or repeats a saved run exactly. Each run's seed is in its name, so a run can be
+reproduced.
 """
 import argparse
 import datetime as dt
@@ -27,18 +28,16 @@ from pathlib import Path
 import numpy as np
 
 from smk.autopilot import Autopilot
-from smk.bot import LineFollower, MistakeMaker, Unsticker, bot_tracks, needs_recovery
+from smk.bot import (LineFollower, MistakeMaker, Unsticker, actions_hash, autopilot_settings, bot_tracks,
+                     needs_recovery)
 from smk.env import GAME_MODE_RACE, make_env, physics_map
 from smk.oracle import OracleLabeler
-from smk.recording import Episode
+from smk.recording import DATA_DIR, Episode
 from smk.reference import Reference
 
 PLAYER = "bot"
 PARTS = ("pre-race", "autopilot", "recovery", "mistake", "escape")
 CRUISING_SPEED = 300        # raw RAM speed: new mistakes only start above it (not while recovering)
-# Autopilot settings drawn per run (the grid make_reference.py searches), so that clean runs with
-# different seeds drive different lines instead of replaying the same deterministic lap.
-AUTOPILOT_VARIATION = dict(brake_distance=[14, 18, 24], brake_speed=[450, 550, 650], deadband_deg=[3, 5, 8])
 STUCK_SECONDS = 15          # no progress along the line for this long: give up the run
 START_SPEED = 0.5           # tiles/s: the race has started for the bot once the kart moves
 
@@ -51,7 +50,7 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
                  started=f"{dt.datetime.now():%Y%m%d-%H%M%S}-seed{seed}")
     rng = np.random.default_rng(seed)
     autopilot = follower = oracle = mistakes = None
-    settings = {}
+    settings = autopilot_settings(seed)
     unsticker = Unsticker()
     race_start = best_progress_frame = None
     best_progress = -np.inf
@@ -73,7 +72,6 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
             continue
         if oracle is None:                                   # the track is loaded once racing
             phys = physics_map(env)
-            settings = {k: int(rng.choice(v)) for k, v in AUTOPILOT_VARIATION.items()}
             autopilot, follower = Autopilot(phys, **settings), LineFollower()
             oracle = OracleLabeler(Reference.load(state.split(".")[0]), phys)
         labels = oracle.update(info)
@@ -113,6 +111,23 @@ def drive(state: str, seed: int, laps: int, max_seconds: float, mistakes_every: 
     return ep, summary
 
 
+def saved_hashes(state: str) -> set[str]:
+    """Action hashes of the bot runs already saved for this start state."""
+    folder = DATA_DIR / PLAYER / state
+    return {actions_hash(np.load(meta.with_suffix(".npz"))["actions"]) for meta in sorted(folder.glob("*.json"))}
+
+
+def discard_reason(s: dict, run_hash: str, known: set[str]) -> str | None:
+    """Why a finished run is not saved, or None to save it."""
+    if s["stuck"]:
+        return "stuck"
+    if s["laps_completed"] == 0:
+        return "no lap"
+    if run_hash in known:
+        return "duplicate of a saved run"
+    return None
+
+
 def save_debug(debug_dir: Path, ep: Episode, s: dict) -> Path:
     """Per-frame RAM and what the bot was doing, for diagnosing a run (never under data/raw)."""
     debug_dir.mkdir(parents=True, exist_ok=True)
@@ -143,16 +158,20 @@ def main() -> None:
     seed = args.seed
     for track in tracks:
         state = f"{track}.TimeTrial"
+        known = saved_hashes(state)
         for _ in range(args.runs):
             start = time.perf_counter()
             ep, s = drive(state, seed, args.laps, args.max_seconds, args.mistakes_every)
             took = time.perf_counter() - start
             if args.debug_dir:
                 save_debug(args.debug_dir, ep, s)
-            if s["stuck"] or s["laps_completed"] == 0:
-                print(f"{state} seed {seed}: discarded ({'stuck' if s['stuck'] else 'no lap'}, "
-                      f"{s['seconds']} s game time, {s['escapes']} escapes)")
+            run_hash = actions_hash(np.stack(ep.actions))
+            reason = discard_reason(s, run_hash, known)
+            if reason:
+                print(f"{state} seed {seed}: discarded ({reason}, {s['seconds']} s game time, "
+                      f"{s['escapes']} escapes)")
             else:
+                known.add(run_hash)
                 path = ep.save()
                 print(f"{state} seed {seed}: {path.name} | {s['laps_completed']} laps, {s['seconds']} s game "
                       f"in {took:.0f} s | on road {s['on_road_fraction']:.0%} | {s['mistakes']} mistakes, "

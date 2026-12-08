@@ -14,10 +14,16 @@ random mistake (drift to an edge, coast, turn around and drive the wrong way). F
 mistake is being made are flagged exactly like holding Tab while recording: their geometry labels
 are kept, but the action targets are not learned. The recovery that follows is not flagged.
 
+Settings and checks shared with scripts/autorecord.py are here too, so they are unit-tested:
+``autopilot_settings`` (distinct autopilot settings for consecutive seeds) and ``actions_hash``
+(duplicate runs).
+
 This module only decides which buttons to press; it needs no emulator, so it is unit-tested.
 """
 from __future__ import annotations
 
+import hashlib
+import itertools
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,6 +33,22 @@ from smk import splits
 
 REFERENCE_DIR = Path(__file__).resolve().parents[1] / "references"
 MISTAKES = ("drift", "coast", "uturn")
+# Autopilot settings varied between runs (the grid make_reference.py searches), so that clean runs
+# drive different lines instead of replaying the same deterministic lap.
+AUTOPILOT_VARIATION = dict(brake_distance=[14, 18, 24], brake_speed=[450, 550, 650], deadband_deg=[3, 5, 8])
+
+
+def autopilot_settings(seed: int) -> dict:
+    """Autopilot settings of the run with this seed. Consecutive seeds walk through every
+    combination of ``AUTOPILOT_VARIATION`` before any repeats (27 different clean runs per track)."""
+    combinations = list(itertools.product(*AUTOPILOT_VARIATION.values()))
+    return dict(zip(AUTOPILOT_VARIATION, combinations[seed % len(combinations)], strict=True))
+
+
+def actions_hash(actions: np.ndarray) -> str:
+    """Fingerprint of a run's button presses: the emulator is deterministic, so two runs from the
+    same start state with the same hash are the same run."""
+    return hashlib.sha1(np.ascontiguousarray(actions, dtype=np.uint8).tobytes()).hexdigest()
 
 
 def bot_tracks(tracks=None) -> list[str]:

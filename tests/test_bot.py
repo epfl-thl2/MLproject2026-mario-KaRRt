@@ -3,7 +3,8 @@ import numpy as np
 import pytest
 
 from smk import bot
-from smk.bot import MISTAKES, LineFollower, MistakeMaker, Unsticker, bot_tracks, needs_recovery
+from smk.bot import (AUTOPILOT_VARIATION, MISTAKES, LineFollower, MistakeMaker, Unsticker, actions_hash,
+                     autopilot_settings, bot_tracks, needs_recovery)
 
 
 def labels(bearing_deg=0.0, wrong_way=False, road_margin=1.0):
@@ -102,3 +103,17 @@ def test_unsticker_escapes_only_when_stopped():
     assert all(b[:2] == ["B", "RIGHT"] for b in escape)                      # hop-turn towards the line
     assert 0.4 < np.mean(["R" in b for b in escape]) < 0.6
     assert u.step(400, 500, 0.3) is None and u.slow_since is None            # moving again: reset
+
+
+def test_consecutive_seeds_use_every_autopilot_setting_once():
+    settings = [autopilot_settings(seed) for seed in range(100, 127)]
+    assert len({tuple(s.values()) for s in settings}) == 27                  # 3 x 3 x 3, no repeat
+    assert all(s[k] in AUTOPILOT_VARIATION[k] for s in settings for k in s)
+    assert autopilot_settings(127) == autopilot_settings(100)                 # then the cycle repeats
+
+
+def test_actions_hash_identifies_identical_runs():
+    actions = np.zeros((100, 12), np.uint8)
+    other = actions.copy()
+    other[50, 0] = 1
+    assert actions_hash(actions) == actions_hash(actions.copy()) != actions_hash(other)
