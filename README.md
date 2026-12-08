@@ -70,7 +70,7 @@ Episodes go to `data/raw/<player>/<state>/<timestamp>.npz` + `.json` (git-ignore
 - `smk/guidance.py`, `smk/oracle.py`, `smk/blind_driver.py`, `scripts/closed_loop.py` — guidance policy, live RAM perception, audio-only driver, closed-loop evaluation.
 - `configs/splits.json` (`smk/splits.py`) — the frozen train / val / test tracks.
 - `references/` — committed reference lines (one per track).
-- `tests/` — `python -m pytest` (tests); `ruff check .` (lint). Both run on every pull request (`.github/workflows/ci.yml`); tests that need the emulator are skipped there.
+- `tests/` — `python -m pytest` (tests); `uvx ruff@0.16.9 check .` (lint, same ruff version as CI: other versions can flag different things). Both run on every pull request (`.github/workflows/ci.yml`); tests that need the emulator are skipped there.
 - `scripts/emulator_check/` — go/no-go scripts: render check, menu navigation, RAM check, lap record/replay, label sanity.
 - `docs/` — design notes and results.
 
