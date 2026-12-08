@@ -10,7 +10,7 @@ from smk.dataset import IGNORE, Run  # noqa: E402
 from smk.models import (HEADS, MAIN_HEAD, ConstantBaseline, Head, PretrainedEncoder, RecurrentCNN,  # noqa: E402
                         SmallCNN, build_model, count_parameters)
 from smk.training import (MAX_POS_WEIGHT, TrainConfig, binary_metrics, class_metrics, evaluate,  # noqa: E402
-                          fit, make_balancing, masked_loss, positive_weight, seed_everything,
+                          fit, load_split, make_balancing, masked_loss, positive_weight, seed_everything,
                           total_loss)
 
 H, W = 16, 32
@@ -239,3 +239,35 @@ def test_fit_constant_baseline(tmp_path):
 def test_code_version_outside_git(tmp_path):
     from smk.training import code_version
     assert code_version(tmp_path) == {"commit": None, "dirty": None}
+
+
+# ---------------------------------------------------------------- splits
+
+@pytest.fixture
+def three_tracks(monkeypatch):
+    """Runs on train tracks A, B, val track C and test track T, without files on disk."""
+    import smk.training as training
+    runs = [Run(f"run_{t}", "p", t, np.zeros((4, 1, 1, 3), np.uint8), np.arange(4), np.ones(4, bool))
+            for t in "ABCT"]
+    parts = {"train": ["A", "B"], "val": ["C"], "test": ["T"]}
+    monkeypatch.setattr(training.splits, "tracks", lambda part: list(parts[part]))
+    monkeypatch.setattr(training, "find_runs", lambda tracks: list(tracks))
+    monkeypatch.setattr(training, "load_runs", lambda tracks: [r for r in runs if r.track in tracks])
+
+
+def tracks_of(runs):
+    return sorted(r.track for r in runs)
+
+
+def test_load_split_uses_the_frozen_tracks(three_tracks):
+    train, val = load_split(TrainConfig())
+    assert tracks_of(train) == ["A", "B"] and tracks_of(val) == ["C"]
+
+
+def test_load_split_holds_out_one_track(three_tracks):
+    train, val = load_split(TrainConfig(holdout_track="A"))
+    assert tracks_of(train) == ["B", "C"] and tracks_of(val) == ["A"]          # the val track trains here
+    with pytest.raises(ValueError, match="test tracks"):
+        load_split(TrainConfig(holdout_track="T"))
+    with pytest.raises(ValueError, match="split"):
+        load_split(TrainConfig(holdout_track="A", split="runs"))

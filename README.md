@@ -60,13 +60,16 @@ Episodes go to `data/raw/<player>/<state>/<timestamp>.npz` + `.json` (git-ignore
 ## Layout
 
 - `integration/SuperMarioKart-Snes-v0/` — our stable-retro game integration (RAM variables, ROM hash).
-- `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`), track surfaces (`track.py`), RAM autopilot (`autopilot.py`), reference lines (`reference.py`), labels (`labels.py`), training data (`dataset.py`), models (`models.py`), training and metrics (`training.py`), run comparison (`results.py`).
+- `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`), track surfaces (`track.py`), RAM autopilot (`autopilot.py`), reference lines (`reference.py`), labels (`labels.py`), training data (`dataset.py`), models (`models.py`), training and metrics (`training.py`), camera augmentation (`augment.py`), live inference (`inference.py`), run comparison and cross-validation (`results.py`).
 - `scripts/record.py`, `scripts/rerender.py` — keyboard recorder and frame regeneration.
 - `scripts/make_start_states.py` — Time Trial start states for all 15 unlocked courses (`<Course>.TimeTrial`).
 - `scripts/make_reference.py`, `scripts/make_labels.py` — reference line per track (`--all` for every track), labels per episode.
 - `scripts/check_dataset.py` — dataset sizes, class balance and labelled sample images.
-- `scripts/train.py` — train and evaluate a model (M0 constant baseline, M1/M2 small CNN).
+- `scripts/train.py` — train and evaluate a model (M0 constant baseline, M1/M2 small CNN, M3 CNN + GRU, M4 frozen pretrained encoder; `--camera-p` camera augmentation).
 - `scripts/compare_runs.py` — compare finished runs, mean ± std over seeds (Markdown table).
+- `scripts/cross_validate.py` — leave-one-track-out cross-validation of one configuration.
+- `scripts/export_model.py`, `smk/inference.py` — export the best model for the live loop (`Predictor`) and measure its latency.
+- `scripts/evaluate_camera.py` — camera robustness test (clean vs synthetically degraded frames).
 - `smk/guidance.py`, `smk/oracle.py`, `smk/blind_driver.py`, `scripts/closed_loop.py` — guidance policy, live RAM perception, audio-only driver, closed-loop evaluation.
 - `configs/splits.json` (`smk/splits.py`) — the frozen train / val / test tracks.
 - `references/` — committed reference lines (one per track).
