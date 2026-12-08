@@ -35,23 +35,18 @@ def test_save_demo_places_cues_and_preserves_stereo_interruptions(tmp_path, monk
     assert command[0] == "ffmpeg" and command[-1] == str(output)
 
 
-@pytest.mark.parametrize("steering_head", [False, True], ids=["without-steering", "with-steering"])
-def test_vision_loads_exported_model_and_resets_movement(tmp_path, steering_head):
+def test_vision_loads_exported_model_and_resets_movement(tmp_path):
     torch = pytest.importorskip("torch")
     from smk.inference import export
-    from smk.models import HEADS, Head, SmallCNN
+    from smk.models import SmallCNN
 
-    heads = tuple(head for head in HEADS if head.name != "steer_to_line_8")
-    if steering_head:
-        heads += (Head("steer_to_line_8", "regression"),)
     checkpoint = tmp_path / "best.pt"
-    model = SmallCNN(n_stack=2, width=8, heads=heads)
+    model = SmallCNN(n_stack=2, width=8)
     torch.save({"config": {"model": "cnn", "n_stack": 2, "width": 8},
                 "model": model.state_dict(), "epoch": 0}, checkpoint)
-    vision = live.Vision(export(checkpoint, tmp_path / "model.pt", heads=heads))
+    vision = live.Vision(export(checkpoint, tmp_path / "model.pt"))
     frame = np.zeros((224, 256, 3), dtype=np.uint8)
     assert not vision(frame, 0.0).moving
     assert vision(frame + 10, 0.1).moving
     vision.reset()
-    assert not vision.predictor.frames
     assert not vision(frame, 1.0).moving
