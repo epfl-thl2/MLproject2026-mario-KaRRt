@@ -98,7 +98,7 @@ Default name: `<model>-s<n_stack>-<timestamp>`, e.g. `cnn-s4-20261125-143000` (`
 .venv/bin/python scripts/export_model.py --best
 ```
 
-`--best` picks the run with the best validation `turn_class_16` macro-F1 on the track split (M0 excluded); a run name can be given instead. It writes `checkpoints/<run>/model.pt` (weights, training config, head layout, validation metrics) and `checkpoints/<run>/latency.json` (median and 95th percentile time per prediction on each available device; the budget at 15 Hz is 67 ms). In the live loop:
+`--best` picks the run with the best validation `turn_class_16` macro-F1 on the track split (M0 and cross-validation runs excluded); a run name can be given instead. It writes `checkpoints/<run>/model.pt` (weights, training config, head layout, validation metrics) and `checkpoints/<run>/latency.json` (median and 95th percentile time per prediction on each available device; the budget at 15 Hz is 67 ms). In the live loop:
 
 ```python
 from smk.inference import Predictor
@@ -107,7 +107,7 @@ perception = predictor.perception(obs, t)     # every 4th emulator frame (15 Hz)
 message = policy.step(perception)             # smk.guidance.GuidancePolicy
 ```
 
-`Predictor` keeps the frame history and applies the training preprocessing (top half of the screen, HUD blacked out, 2× average pooling). `perception()` fills the turn classes, warning and wrong-way probabilities and road margin; `moving` comes from the caller, and the heads the model does not have (`steer_side`, `next_turn_*`, `steer_angle`) keep their defaults. Call `reset()` at the start of a race.
+`Predictor` rebuilds the model from the heads and pooling factor stored in the file, not from the current code, so files exported before a head is added still load. It keeps the frame history and applies the training preprocessing (top half of the screen, HUD blacked out, average pooling by the stored factor, 2× by default). `perception()` fills the turn classes, warning and wrong-way probabilities and road margin, and `steer_angle` / `steer_side` once the model has a `steer_to_line_8` head; `moving` comes from the caller, and the fields the model does not predict (`next_turn_*`, and the steering fields until that head exists) keep their defaults. Call `reset()` at the start of a race.
 
 ## 8. Results
 
