@@ -24,7 +24,7 @@ from torch.utils.data import DataLoader, WeightedRandomSampler
 from smk import splits
 from smk.dataset import (BOT_PLAYER, IGNORE, REPO, Run, RunFiles, SMKDataset, cap_runs_per_track, class_weights,
                          find_runs, load_runs, split_by_run, split_by_track_lists, track_frame_weights)
-from smk.models import HEADS, MAIN_HEAD, Head
+from smk.models import HEADS, MAIN_HEAD, Head, build_model, head_layout, heads_from_layout, heads_in_state_dict
 
 log = logging.getLogger(__name__)
 
@@ -307,6 +307,31 @@ def train_epoch(model, loader, optimizer, device, heads=HEADS, balancing=None) -
     return {k: sums[k] / counts[k] for k in sums}
 
 
+
+def save_checkpoint(model: nn.Module, cfg: TrainConfig, epoch: int, heads, path: Path) -> None:
+    """best.pt: weights, training config, epoch and head layout (so the model can be rebuilt
+    even after ``HEADS`` changes)."""
+    torch.save({"model": model.state_dict(), "config": asdict(cfg), "epoch": epoch,
+                "heads": head_layout(heads)}, path)
+
+
+def checkpoint_heads(ckpt: dict) -> tuple[Head, ...]:
+    """Heads of a loaded checkpoint or model file: its stored layout, or for checkpoints saved
+    before the layout was stored, the heads present in its weights."""
+    return heads_from_layout(ckpt["heads"]) if "heads" in ckpt else heads_in_state_dict(ckpt["model"])
+
+
+def load_checkpoint(path: Path) -> tuple[nn.Module, TrainConfig, tuple[Head, ...]]:
+    """Model (on the CPU, in eval mode), training config and heads of a training checkpoint."""
+    ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    cfg = TrainConfig(**ckpt["config"])
+    if cfg.model == "constant":
+        raise ValueError(f"{path}: the constant baseline (M0) is rebuilt from the training runs, not loaded")
+    heads = checkpoint_heads(ckpt)
+    model = build_model(cfg, pretrained=False, heads=heads)    # the weights come from the checkpoint
+    model.load_state_dict(ckpt["model"])
+    return model.eval(), cfg, heads
+
 def fit(model: nn.Module, train_runs, val_runs, cfg: TrainConfig, out_dir: Path, ckpt_dir: Path,
         heads=HEADS) -> dict:
     """Train with AdamW, evaluate on validation after every epoch, keep the best epoch by
@@ -332,7 +357,7 @@ def fit(model: nn.Module, train_runs, val_runs, cfg: TrainConfig, out_dir: Path,
     best, best_score = None, -1.0
     if not trainable:                       # M0: nothing to train, evaluate once
         best = {"epoch": 0, "val": evaluate(model, val_loader, device, heads)}
-        torch.save({"model": model.state_dict(), "config": asdict(cfg), "epoch": 0}, ckpt_dir / "best.pt")
+        save_checkpoint(model, cfg, 0, heads, ckpt_dir / "best.pt")
     else:
         optimizer = torch.optim.AdamW(trainable, lr=cfg.lr, weight_decay=cfg.weight_decay)
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=cfg.epochs)
@@ -351,8 +376,7 @@ def fit(model: nn.Module, train_runs, val_runs, cfg: TrainConfig, out_dir: Path,
                          val["turn_ahead_16"]["mae_deg"], time.time() - start)
                 if score > best_score:
                     best_score, best = score, {"epoch": epoch, "val": val}
-                    torch.save({"model": model.state_dict(), "config": asdict(cfg), "epoch": epoch},
-                               ckpt_dir / "best.pt")
+                    save_checkpoint(model, cfg, epoch, heads, ckpt_dir / "best.pt")
 
     summary = {"best_epoch": best["epoch"], "n_train_samples": len(train_loader.dataset),
                "n_val_samples": len(val_loader.dataset), "train_runs": [r.name for r in train_runs],

@@ -329,3 +329,19 @@ def test_players_select_the_training_runs_only(three_tracks):
     assert [r.name for r in val_p] == [r.name for r in val]                 # same validation runs
     _, val_holdout = load_split(TrainConfig(holdout_track="A", players=["p", "bot"]))
     assert {r.player for r in val_holdout} == {"p"}
+
+
+def test_load_checkpoint_rebuilds_the_saved_heads(tmp_path):
+    """A checkpoint loads with the heads it was trained with, whatever HEADS holds today: from its
+    stored layout, or from its weights for checkpoints saved before the layout was stored."""
+    from smk.training import load_checkpoint
+    runs = make_runs()
+    heads = tuple(h for h in HEADS if h.name != "road_margin")              # e.g. trained before a head existed
+    cfg = TrainConfig(epochs=1, batch_size=16, width=8, device="cpu")
+    fit(SmallCNN(width=8, heads=heads), runs[:2], runs[2:], cfg, tmp_path / "out", tmp_path / "ckpt", heads=heads)
+    model, loaded_cfg, loaded = load_checkpoint(tmp_path / "ckpt" / "best.pt")
+    assert [h.name for h in loaded] == [h.name for h in heads] and not model.training and loaded_cfg.width == 8
+    old = torch.load(tmp_path / "ckpt" / "best.pt", weights_only=True)
+    del old["heads"]                                                       # format saved before Dec 8
+    torch.save(old, tmp_path / "old.pt")
+    assert [h.name for h in load_checkpoint(tmp_path / "old.pt")[2]] == [h.name for h in heads]
