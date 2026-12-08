@@ -111,10 +111,26 @@ message = policy.step(perception)             # smk.guidance.GuidancePolicy
 
 `Predictor` keeps the frame history and applies the training preprocessing (top half of the screen, HUD blacked out, 2× average pooling). `perception()` fills the turn classes, warning and wrong-way probabilities and road margin; `moving` comes from the caller, and the heads the model does not have (`steer_side`, `next_turn_*`, `steer_angle`) keep their defaults. Call `reset()` at the start of a race.
 
-## 8. Limitations
+## 8. Results
+
+Current labels, one seed, best epoch on the validation set.
+
+**Track split**: trained on the 7 training tracks, validated on Ghost Valley 2, a track never seen in training.
+
+| Model | F1@16 | F1@32 | Warning F1 | Angle MAE@16 |
+|---|---|---|---|---|
+| M0 constant | 0.13 | 0.07 | 0.00 | 35.3° |
+| M1 SmallCNN, 1 frame | 0.40 | 0.39 | 0.46 | 29.6° |
+| M2 SmallCNN, 4 frames | 0.38 | 0.38 | 0.46 | 28.2° |
+
+**Seen-track control**: M2 with `--split runs`, validated on 3 held-out runs of Mario Circuit 1, a track that is also in training: F1@16 0.78, F1@32 0.83, warning F1 0.80, angle MAE@16 12.8°.
+
+Reading: the models learn the task on a track they have seen but transfer poorly to a new one (0.78 → 0.40). With only 7 training tracks, the gap comes from the lack of track variety rather than from the architecture. Stacking 4 frames (M2) does not beat a single frame (M1) on the new track; with one seed, differences of about 0.02 are within noise.
+
+## 9. Limitations
 
 - The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; the final numbers come from the test tracks, evaluated once at the end.
-- One validation track (Ghost Valley 2), recorded by one player with clean runs only so far: few wrong-way frames, so the `wrong_way` scores are not meaningful yet.
-- The results above use the first label version, where the turn thresholds were the same at every horizon (15° / 60°), so `sharp_left` / `sharp_right` never occurred at 8 tiles on Mario Circuit 1. Since the team decision of Nov 26 the thresholds scale with the horizon (7.5° / 30° at 8 tiles, 15° / 60° at 16, 30° / 120° at 32; see [03_labels.md](03_labels.md)): regenerate the labels (`make_labels.py`) before training again; results with the two label versions are not comparable. Classes absent from a validation set still show `n/a` and are left out of macro-F1.
+- One validation track (Ghost Valley 2), recorded by one player with clean runs only so far: few wrong-way frames, so the `wrong_way` scores are not meaningful until the planned messy runs are recorded.
+- Label version: the results above use the current labels (thresholds scaled with the horizon, see [03_labels.md](03_labels.md)). The earlier single-track numbers (macro-F1 ≈ 0.81 on Mario Circuit 1) used the first version, with the same 15° / 60° thresholds at every horizon, and are not comparable. The labels will be regenerated (`make_labels.py`) once the line-match fix (#14) is merged, and the table above updated. Classes absent from a validation set show `n/a` and are left out of macro-F1.
 - Loss weights, width and epochs are first choices, not tuned.
 - GPU kernels (mps / cuda) are not bit-for-bit deterministic; small run-to-run differences are expected.
