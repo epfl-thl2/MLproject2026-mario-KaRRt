@@ -3,7 +3,6 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
-import pytest
 
 # CI installs smk, while scripts/live.py is a standalone entry point.
 script_path = Path(__file__).resolve().parents[1] / "scripts" / "live.py"
@@ -33,20 +32,3 @@ def test_save_demo_places_cues_and_preserves_stereo_interruptions(tmp_path, monk
     assert not audio[interrupt + len(tone):].any()
     command = encode.call_args.args[0]
     assert command[0] == "ffmpeg" and command[-1] == str(output)
-
-
-def test_vision_loads_exported_model_and_resets_movement(tmp_path):
-    torch = pytest.importorskip("torch")
-    from smk.inference import export
-    from smk.models import SmallCNN
-
-    checkpoint = tmp_path / "best.pt"
-    model = SmallCNN(n_stack=2, width=8)
-    torch.save({"config": {"model": "cnn", "n_stack": 2, "width": 8},
-                "model": model.state_dict(), "epoch": 0}, checkpoint)
-    vision = live.Vision(export(checkpoint, tmp_path / "model.pt"))
-    frame = np.zeros((224, 256, 3), dtype=np.uint8)
-    assert not vision(frame, 0.0).moving
-    assert vision(frame + 10, 0.1).moving
-    vision.reset()
-    assert not vision(frame, 1.0).moving

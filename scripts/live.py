@@ -60,28 +60,13 @@ def read_hud_time(obs):
     return (minutes, seconds, hundredths) if seconds < 60 else None
 
 
-class Vision:
-    """Add frame-difference movement detection to Predictor's perception."""
+def load_predictor(path):
+    """Exported model for live frames; Predictor detects movement from frame differences."""
+    import torch
+    from smk.inference import Predictor
 
-    def __init__(self, path):
-        import torch
-        from smk.inference import Predictor, preprocess
-
-        torch.set_num_threads(1)
-        self.predictor = Predictor(path)
-        self.preprocess = preprocess
-        self.previous = None
-
-    def reset(self):
-        self.predictor.reset()
-        self.previous = None
-
-    def __call__(self, obs, t):
-        frame = self.preprocess(obs, self.predictor.factor)
-        # Ignore the HUD and require an average RGB change of one intensity level.
-        moving = self.previous is not None and np.abs(frame.astype(np.int16) - self.previous).mean() > 1.0
-        self.previous = frame
-        return self.predictor.perception(obs, t, moving=bool(moving))
+    torch.set_num_threads(1)
+    return Predictor(path)
 
 
 def make_tone(pan, frequency, beeps, duration):
@@ -134,8 +119,8 @@ def save_demo(path, video, cues, frames):
 def run(args):
     if args.demo and args.demo.exists():
         raise FileExistsError(args.demo)
-    vision = Vision(args.checkpoint) if args.checkpoint else None
-    ref = None if vision else Reference.load(args.state.removesuffix(".TimeTrial"))
+    predictor = load_predictor(args.checkpoint) if args.checkpoint else None
+    ref = None if predictor else Reference.load(args.state.removesuffix(".TimeTrial"))
     env = make_env(state=args.state)
     speech_process = None
     time_worker = None
@@ -160,7 +145,7 @@ def run(args):
         pygame.display.set_caption(f"SMK voice copilot | {args.state}")
         env.reset()
         oracle = None
-        policy = GuidancePolicy(tones=args.tones, enable_fun=False, reduce_cues=True)
+        policy = GuidancePolicy(tones=args.tones, enable_fun=False, fewer_cues=args.fewer_cues)
         previous_phase = None
         go_frame = None
         finish_frame = None
@@ -194,10 +179,10 @@ def run(args):
                     completed_laps = 0
                     pending_lap = None
                     oracle = None
-                    if vision:
-                        vision.reset()
+                    if predictor:
+                        predictor.reset()
                     policy = GuidancePolicy(tones=args.tones, enable_fun=False,
-                                            reduce_cues=True, log=policy.log)
+                                            fewer_cues=args.fewer_cues, log=policy.log)
                     message = Message(GO, t, speech_duration(GO))
                 if info["game_mode"] == GAME_MODE_RACE and finish_frame is None:
                     lap = info["lap_raw"] - FIRST_LAP
@@ -224,11 +209,11 @@ def run(args):
                     if frames % DEFAULT_STRIDE == 0:
                         begin = perf_counter()
                         t = begin - started
-                        perception = vision(obs, t) if vision else oracle.perception(labels, t)
+                        perception = predictor.perception(obs, t) if predictor else oracle.perception(labels, t)
                         predicted = perf_counter()
                         message = policy.step(perception)
                         issued = perf_counter()
-                        timings["vision" if vision else "oracle adapter"].append(predicted - begin)
+                        timings["model" if predictor else "oracle adapter"].append(predicted - begin)
                         timings["guidance"].append(issued - predicted)
                         if (message is None and pending_lap and perception.wrong_way_p <= 0.5 and
                                 (policy.speaking is None or t >= policy.speaking.end + MIN_GAP)):
@@ -339,6 +324,8 @@ def main():
     parser.add_argument("--piper-model", type=Path, help="Piper .onnx voice with adjacent .onnx.json")
     parser.add_argument("--demo", type=Path, help="save gameplay and speech as an MP4 (requires ffmpeg)")
     parser.add_argument("--tones", action="store_true", help="use stereo tones for immediate steering cues")
+    parser.add_argument("--fewer-cues", action="store_true",
+                        help="skip gentle advance warnings and nudges toward the next turn (not the evaluated policy)")
     parser.add_argument("--mute", action="store_true", help="run guidance without opening an audio device")
     parser.add_argument("--max-seconds", type=float, help="automatically exit after this many seconds")
     args = parser.parse_args()

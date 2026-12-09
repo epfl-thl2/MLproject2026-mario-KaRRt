@@ -41,7 +41,9 @@ All new fields have neutral defaults, so a model without those heads still works
 
 TTS should key on `message.token.name` (phrases and voices are free to change). `message.duration` is the policy's speech-length estimate (0.32 s / word + 0.15 s); **Rihab: please replace it with measured TTS durations.**
 
-**Policy rules:** a candidate must persist for 2 steps (anti-flicker); per-family cooldowns; one message at a time, only a more urgent one interrupts; no opposite-direction turn message within 0.5 s; each turn is announced once (`SOON` then `NOW`), closed by `STRAIGHT`; **no `NUDGE` / `BACK` while driving the wrong way** (added Dec 2: facing backwards, the bearing to the line ahead is ~180° and its sign arbitrary, so corrections contradicted the U-turn).
+**Policy rules:** a candidate must persist for 2 steps (anti-flicker); per-family cooldowns; one message at a time, only a more urgent one interrupts; no opposite-direction turn message within 0.5 s; each turn is announced once (`SOON` then `NOW`), closed by `STRAIGHT`; **no `NUDGE` / `BACK` while driving the wrong way** (added Dec 2: facing backwards, the bearing to the line ahead is ~180° and its sign arbitrary, so corrections contradicted the U-turn). Since Dec 9 nothing else is said while `wrong_way_p > 0.5` either, before or after the warning: no turn cues, no praise.
+
+**Fewer cues** (`GuidancePolicy(fewer_cues=True)`, `live.py --fewer-cues`, off by default and not yet evaluated in the closed loop): no ordinary `SOON` (sharp ones stay), and a `NUDGE` toward the upcoming turn only when the heading is > 40° off the line (`FEWER_CUES_ANGLE`) instead of 25°.
 
 **Tone mode** (`GuidancePolicy(tones=True)`, section 7): `NOW`, `NUDGE` and `BACK` are rendered as short stereo tones on a second audio channel (`message.modality == "tone"`); the rest stays spoken. A tone may play over speech, except over a more urgent message (`WRONG_WAY`). Tone spec per token for the audio stage: `smk.guidance.TONE_SPEC` (pan, frequency, beeps, duration 0.08–0.2 s).
 
