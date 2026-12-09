@@ -8,8 +8,8 @@ torch = pytest.importorskip("torch")
 
 from smk.dataset import HUD_ROWS  # noqa: E402
 from smk.guidance import Perception  # noqa: E402
-from smk.inference import Predictor, export, preprocess  # noqa: E402
-from smk.models import HEADS, Head, build_model  # noqa: E402
+from smk.inference import MOVING_DIFF, Predictor, export, preprocess  # noqa: E402
+from smk.models import HEADS, Head, build_model, head_layout  # noqa: E402
 from smk.training import TrainConfig  # noqa: E402
 
 
@@ -19,12 +19,18 @@ def screen(value=200, seed=None):
     return np.random.default_rng(seed).integers(0, 256, (224, 256, 3), dtype=np.uint8)
 
 
-def save_checkpoint(tmp_path, heads=HEADS, **cfg_kwargs):
+STEER = Head("steer_to_line_8", "regression")
+WITHOUT_STEER = tuple(h for h in HEADS if h.name != STEER.name)
+
+
+def save_checkpoint(tmp_path, heads=HEADS, with_layout=True, **cfg_kwargs):
+    """A training checkpoint; ``with_layout=False`` writes the format saved before Dec 8 (no head layout)."""
     torch.manual_seed(0)
     cfg = TrainConfig(width=8, hidden=16, **cfg_kwargs)
     model = build_model(cfg, pretrained=False, heads=heads).eval()
     path = tmp_path / "best.pt"
-    torch.save({"model": model.state_dict(), "config": asdict(cfg), "epoch": 3}, path)
+    ckpt = {"model": model.state_dict(), "config": asdict(cfg), "epoch": 3}
+    torch.save(ckpt | ({"heads": head_layout(heads)} if with_layout else {}), path)
     return path, model
 
 
@@ -74,15 +80,14 @@ def test_export_rejects_the_constant_baseline_and_plain_checkpoints(tmp_path):
         Predictor(ckpt)
 
 
-def test_predictor_uses_the_heads_stored_in_the_file(tmp_path):
-    """A model with a head that is not in HEADS (e.g. the future steering head) still loads,
-    and the steering head fills steer_angle / steer_side."""
-    heads = (*HEADS, Head("steer_to_line_8", "regression"))
-    ckpt, _ = save_checkpoint(tmp_path, heads=heads, model="cnn")
-    predictor = Predictor(export(ckpt, tmp_path / "model.pt", heads=heads))
-    p = predictor.perception(screen(seed=0), t=0.0)
+def test_exported_heads_come_from_the_checkpoint(tmp_path):
+    """Models load whatever HEADS holds today: the heads come from the checkpoint's layout, or from
+    its weights for checkpoints saved before the layout was stored. The steering head fills
+    steer_angle / steer_side."""
+    ckpt, _ = save_checkpoint(tmp_path, heads=(*WITHOUT_STEER, STEER), model="cnn")
+    p = Predictor(export(ckpt, tmp_path / "model.pt")).perception(screen(seed=0), t=0.0)
     assert p.steer_angle is not None and p.steer_side == int(np.sign(p.steer_angle))
-    ckpt, _ = save_checkpoint(tmp_path, model="cnn")                  # no steering head
+    ckpt, _ = save_checkpoint(tmp_path, heads=WITHOUT_STEER, with_layout=False, model="cnn")
     p = Predictor(export(ckpt, tmp_path / "model.pt")).perception(screen(seed=0), t=0.0)
     assert p.steer_angle is None and p.steer_side == 0
 
@@ -97,3 +102,18 @@ def test_predictor_uses_the_pooling_factor_stored_in_the_file(tmp_path):
     with torch.no_grad():
         expected = torch.softmax(net(x)["turn_class_16"][0], -1).numpy()
     assert np.allclose(out["turn_class_16"], expected, atol=1e-5)
+
+
+def test_moving_comes_from_frame_differences(tmp_path):
+    ckpt, _ = save_checkpoint(tmp_path, model="cnn", n_stack=2)
+    predictor = Predictor(export(ckpt, tmp_path / "model.pt"))
+    assert not predictor.perception(screen(100), t=0).moving            # first frame: nothing to compare
+    assert not predictor.perception(screen(100), t=0.1).moving          # static screen (countdown)
+    small = screen(100)
+    small[112:] = 200                                                   # the course map is not model input
+    assert not predictor.perception(small, t=0.2).moving
+    assert predictor.motion == 0
+    assert predictor.perception(screen(100 + 2 * int(MOVING_DIFF) + 2), t=0.3).moving
+    assert not predictor.perception(screen(0), t=0.4, moving=False).moving   # the caller can override
+    predictor.reset()
+    assert predictor.motion is None and not predictor.perception(screen(0), t=0).moving

@@ -59,7 +59,7 @@ This opens Mario Circuit 1 Time Trial with guidance from the RAM oracle. Hold **
 Episodes go to `data/raw/<player>/<state>/<timestamp>.npz` + `.json` (git-ignored). We store only **actions + RAM variables per frame** (~0.5 KB/s) plus frame checksums; the emulator is deterministic, so frames are regenerated when needed:
 
 ```bash
-.venv/bin/python -m scripts.rerender data/raw --stride 4    # 15 Hz top-half frames, checksums verified
+.venv/bin/python scripts/rerender.py data/raw --stride 4    # 15 Hz top-half frames, checksums verified; skips runs already rendered
 ```
 
 **Start states for all tracks:** `.venv/bin/python -m scripts.make_start_states` creates `<Course>.TimeTrial` for the 15 courses of the Mushroom, Flower and Star cups in about a minute. Each teammate generates their own git-ignored `.state` files. For other characters or Grand Prix, use `.venv/bin/python -m scripts.record --state none --no-record`, navigate with the keyboard and press **F5** on the start line before the timer starts.

@@ -39,6 +39,7 @@ from smk.track import POS_PER_TILE
 
 PLAYER = "bot"
 PARTS = ("pre-race", "autopilot", "recovery", "mistake", "escape")
+MAX_ATTEMPTS_PER_RUN = 3   # seeds tried per saved run before giving up on a track (stuck, jumps, duplicates)
 CRUISING_SPEED = 300        # raw RAM speed: new mistakes only start above it (not while recovering)
 STUCK_SECONDS = 15          # no progress along the line for this long: give up the run
 START_SPEED = 0.5           # tiles/s: the race has started for the bot once the kart moves
@@ -148,12 +149,13 @@ def save_debug(debug_dir: Path, ep: Episode, s: dict) -> Path:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--tracks", nargs="+", help="train tracks (default: every train track with a reference)")
-    p.add_argument("--runs", type=int, default=5, help="runs per track")
+    p.add_argument("--runs", type=int, default=5,
+                   help=f"runs to save per track (at most {MAX_ATTEMPTS_PER_RUN} seeds tried per run)")
     p.add_argument("--laps", type=int, default=3, help="laps per run")
     p.add_argument("--mistakes-every", type=float, default=6.0,
                    help="mean seconds between deliberate mistakes (0 = clean runs)")
     p.add_argument("--max-seconds", type=float, default=300, help="time limit per run (game time)")
-    p.add_argument("--seed", type=int, default=0, help="seed of the first run; run i uses seed + i")
+    p.add_argument("--seed", type=int, default=0, help="seed of the first run; every later run uses the next seed")
     p.add_argument("--debug-dir", type=Path,
                    help="also save every run's trace (RAM + what the bot did) here, e.g. runs/bot-debug")
     args = p.parse_args()
@@ -166,7 +168,9 @@ def main() -> None:
     for track in tracks:
         state = f"{track}.TimeTrial"
         known = saved_hashes(state)
-        for _ in range(args.runs):
+        saved = attempts = 0
+        while saved < args.runs and attempts < MAX_ATTEMPTS_PER_RUN * args.runs:
+            attempts += 1
             start = time.perf_counter()
             ep, s = drive(state, seed, args.laps, args.max_seconds, args.mistakes_every)
             took = time.perf_counter() - start
@@ -179,12 +183,14 @@ def main() -> None:
                       f"{s['escapes']} escapes)")
             else:
                 known.add(run_hash)
+                saved += 1
                 path = ep.save()
                 print(f"{state} seed {seed}: {path.name} | {s['laps_completed']} laps, {s['seconds']} s game "
                       f"in {took:.0f} s | on road {s['on_road_fraction']:.0%} | {s['mistakes']} mistakes, "
                       f"flagged {s['flagged_frames'] / max(s['frames'], 1):.0%}, "
                       f"recovery {s['recovery_frames'] / max(s['race_frames'], 1):.0%}, {s['escapes']} escapes")
             seed += 1
+        print(f"{state}: saved {saved} / {args.runs} runs in {attempts} attempts")
 
 
 if __name__ == "__main__":

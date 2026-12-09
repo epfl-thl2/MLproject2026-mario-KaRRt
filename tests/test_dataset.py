@@ -44,7 +44,7 @@ def make_run(raw, labels, name, player="p", state="Track.TimeTrial", seed=0):
         "lateral_offset": np.where(np.arange(N60) % 7 == 0, 20.0, 1.0),   # every 7th frame far off line
         "surface_cat": np.where(lap == 129, 1, SURFACE_ROAD).astype(np.int8),
         "turn_warning": rng.random(N60) < 0.3,
-        "wrong_way": np.zeros(N60, bool),
+        "wrong_way": (np.arange(N60) % 13) == 0,
         "road_margin": rng.random(N60).astype(np.float32),
         "act_steer": rng.integers(-1, 2, N60).astype(np.int8),
         "act_accel": np.ones(N60, np.int8),
@@ -60,6 +60,7 @@ def make_run(raw, labels, name, player="p", state="Track.TimeTrial", seed=0):
         lab[f"turn_class_{d}"] = (np.arange(N60) % len(TURN_CLASSES)).astype(np.int8)
         lab[f"turn_ahead_{d}"] = np.linspace(-1, 1, N60)
         lab[f"steer_needed_{d}"] = np.linspace(-1, 1, N60)
+        lab[f"steer_to_line_{d}"] = np.linspace(-1, 1, N60)
     lab = {k: np.where(racing, v, np.nan) if np.issubdtype(np.asarray(v).dtype, np.floating) else v
            for k, v in lab.items()}
     np.savez(folder_lab / f"{name}.labels.npz", **lab)
@@ -110,6 +111,9 @@ def test_masks(data):
     assert far.any() and (run.targets["turn_class_16"][far] == IGNORE).all()
     assert np.isnan(run.targets["turn_ahead_16"][far]).all()
     assert not np.isnan(run.targets["steer_needed_16"][far]).any()      # still valid off the line
+    wrong_way = run.valid & ((run.frame_idx % 13) == 0)
+    assert np.isnan(run.targets["steer_to_line_8"][wrong_way]).all()     # bearing ~180 deg: sign arbitrary
+    assert not np.isnan(run.targets["steer_to_line_8"][run.valid & ~wrong_way]).any()   # off the line too
     flagged = run.valid & run.info["flags"].astype(bool)
     assert (run.targets["act_steer"][flagged] == IGNORE).all()
     assert (run.targets["turn_class_16"][flagged & run.info["geo"]] != IGNORE).all()  # geometry kept
@@ -125,10 +129,11 @@ def test_clean_lap_filter_only_affects_behaviour_cloning(data):
 def test_mirror_swaps_classes_and_signs_and_is_involutive():
     frames = np.arange(2 * 2 * 3 * 3).reshape(2, 2, 3, 3).astype(np.uint8)
     y = {"turn_class_16": np.int64(1), "turn_class_8": np.int64(IGNORE), "act_steer": np.int64(0),
-         "turn_ahead_16": np.float32(0.5), "road_margin": np.float32(2.0)}
+         "turn_ahead_16": np.float32(0.5), "road_margin": np.float32(2.0), "steer_to_line_8": np.float32(0.3)}
     fm, ym = mirror_sample(frames, y)
     assert TURN_CLASSES[ym["turn_class_16"]] == "right" and ym["turn_class_8"] == IGNORE
     assert ym["act_steer"] == 2 and ym["turn_ahead_16"] == -0.5 and ym["road_margin"] == 2.0
+    assert ym["steer_to_line_8"] == np.float32(-0.3)
     assert np.array_equal(fm, frames[:, :, ::-1])
     f2, y2 = mirror_sample(fm, ym)
     assert np.array_equal(f2, frames) and y2 == y

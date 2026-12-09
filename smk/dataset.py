@@ -14,6 +14,9 @@ Per-frame masks (True = use the frame for that group of targets):
     geo    geometry targets (turn_ahead_*, turn_class_*, turn_warning): kart within ``max_offset``
            tiles of the reference line. Far from the line "the turn ahead" is ambiguous
            (docs/03_labels.md, section 4); steer_needed_*, road_margin and wrong_way stay valid.
+           steer_to_line_8 is valid off the line too (bringing the kart back is its purpose), but not
+           while driving the wrong way: the line ahead is then behind the kart, the bearing ~180 deg
+           and its sign arbitrary (the guidance says WRONG_WAY there instead).
     bc     behaviour-cloning targets (act_*): not Tab-flagged and, optionally, on a lap with at least
            ``min_lap_on_road`` of its frames on road.
 
@@ -72,7 +75,8 @@ def _mirror_permutation(names):
 MIRROR_TURN = _mirror_permutation(TURN_CLASSES)    # [0, 2, 1, 4, 3]
 MIRROR_STEER = _mirror_permutation(STEER_CLASSES)  # [2, 1, 0]
 CLASS_TARGETS = {f"turn_class_{d}": MIRROR_TURN for d in HORIZONS} | {"act_steer": MIRROR_STEER}
-SIGNED_TARGETS = ({f"turn_ahead_{d}" for d in HORIZONS} | {f"steer_needed_{d}" for d in HORIZONS})
+SIGNED_TARGETS = ({f"turn_ahead_{d}" for d in HORIZONS} | {f"steer_needed_{d}" for d in HORIZONS}
+                  | {"steer_to_line_8"})
 
 # Per-frame label values kept in Run.info for analysis and for the guidance / audio side (not training
 # targets, not mirrored). next_turn_*: the next turn whose start is ahead (direction -1 left / +1 right,
@@ -230,6 +234,7 @@ def load_run(files: RunFiles, factor: int = DEFAULT_FACTOR, max_offset: float = 
     targets["turn_warning"] = masked("turn_warning", geo)
     targets["wrong_way"] = masked("wrong_way", valid)
     targets["road_margin"] = masked("road_margin", valid)
+    targets["steer_to_line_8"] = masked("steer_to_line_8", valid & ~at["wrong_way"].astype(bool))
     targets["act_steer"] = np.where(bc, at["act_steer"].astype(np.int64) + 1, IGNORE)
     targets["act_accel"] = masked("act_accel", bc)
     targets["act_brake"] = masked("act_brake", bc)

@@ -50,18 +50,29 @@ def test_wrong_way_suppresses_turns_even_before_warning(tones, turn):
     assert run_policy([backwards] * 30, tones=tones) == ["WRONG_WAY"]
 
 
+def test_no_nudge_near_the_edge_without_a_heading_error():
+    # on road and close to the edge, but heading along the line: nothing to correct
+    assert run_policy([frame(margin=0.5, steer_side=+1, steer_angle=0.1)] * 10) == []
+    assert run_policy([frame(margin=0.5, steer_side=+1, steer_angle=0.6)] * 10) == ["NUDGE_RIGHT"]
+
+
 def test_off_road_uses_steer_side():
     said = run_policy([frame(margin=-3.0, steer_side=+1)] * 10)
     assert said and said[0] == "BACK_RIGHT"
 
 
-def test_reduced_cues_prioritize_sharp_turns_and_recovery():
-    slight_drift = frame(warn=1, next_turn_dir=-1, margin=0.8, steer_side=-1, steer_angle=-0.5)
-    assert run_policy([slight_drift] * 10, reduce_cues=True) == []
-    assert run_policy([frame(c32=LEFT)] * 10, reduce_cues=True) == ["LEFT_NOW"]
+def test_fewer_cues_is_opt_in_and_keeps_sharp_turns_and_recovery():
+    slight_drift = frame(warn=1, next_turn_dir=-1, margin=2.0, steer_side=-1, steer_angle=-0.5)
+    assert run_policy([slight_drift] * 10, fewer_cues=True) == []       # toward the turn, < 40 deg: skipped
+    assert run_policy([slight_drift] * 10)[0] == "NUDGE_LEFT"            # default policy unchanged
+    far_off = dict(slight_drift, steer_angle=-0.8)
+    assert run_policy([far_off] * 10, fewer_cues=True) == ["NUDGE_LEFT"]
+    away = dict(slight_drift, steer_side=+1, steer_angle=0.5)
+    assert run_policy([away] * 10, fewer_cues=True) == ["NUDGE_RIGHT"]  # against the turn: kept
+    assert run_policy([frame(c32=LEFT)] * 10, fewer_cues=True) == ["LEFT_NOW"]
     sharp = frame(warn=1, next_turn_dir=-1, next_turn_angle=-1.8)
-    assert run_policy([sharp] * 10, reduce_cues=True) == ["SHARP_LEFT_SOON"]
-    assert run_policy([frame(margin=-3, steer_side=1)] * 10, reduce_cues=True) == ["BACK_RIGHT"]
+    assert run_policy([sharp] * 10, fewer_cues=True) == ["SHARP_LEFT_SOON"]
+    assert run_policy([frame(margin=-3, steer_side=1)] * 10, fewer_cues=True) == ["BACK_RIGHT"]
 
 
 def test_driver_reacts_only_after_speech_and_reaction():

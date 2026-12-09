@@ -10,6 +10,10 @@ The predictor keeps the last ``n_stack`` frames itself and applies exactly the t
 preprocessing: top half of the screen (as rerender.py), HUD rows blacked out, average pooling by
 the factor stored in the file (2x by default, as smk.dataset.load_run). Call ``reset()`` when a
 new race starts.
+
+``moving`` (no turn instructions while the kart stands, e.g. the countdown) is not a model output:
+by default it comes from the frames themselves, the mean absolute change between two consecutive
+model inputs (HUD masked), as the live loop does without RAM.
 """
 from __future__ import annotations
 
@@ -21,11 +25,13 @@ import torch
 
 from smk.dataset import DEFAULT_FACTOR, black_out_hud, downsample
 from smk.guidance import Perception
-from smk.models import HEADS, Head, build_model
-from smk.training import TrainConfig, pick_device
+from smk.models import build_model, head_layout, heads_from_layout
+from smk.training import TrainConfig, checkpoint_heads, pick_device
 
 SCREEN_TOP = 112             # rows kept from the 224-row screen (rerender.py crop_top)
 FORMAT = "smk-model-v1"      # bump if the export file layout changes
+MOVING_DIFF = 2.0            # mean |change| (0-255) between consecutive model inputs (every 4th frame):
+                             # the kart moves. 2.0 agrees best with RAM speed > 2 tiles/s on 7 tracks
 
 
 def preprocess(obs: np.ndarray, factor: int = DEFAULT_FACTOR) -> np.ndarray:
@@ -36,18 +42,18 @@ def preprocess(obs: np.ndarray, factor: int = DEFAULT_FACTOR) -> np.ndarray:
     return downsample(black_out_hud(top[None]), factor)[0]
 
 
-def export(checkpoint: Path, out: Path, metrics: dict | None = None, heads=HEADS,
-           factor: int = DEFAULT_FACTOR) -> Path:
+def export(checkpoint: Path, out: Path, metrics: dict | None = None, factor: int = DEFAULT_FACTOR) -> Path:
     """Write a self-contained model file: weights + training config + head layout + metrics.
 
-    ``heads`` and ``factor`` must be the ones the model was trained with; the Predictor rebuilds
-    the model and its preprocessing from the file, not from the current code."""
+    The heads come from the checkpoint and ``factor`` must be the pooling the model was trained
+    with: the Predictor rebuilds the model and its preprocessing from the file, not from the
+    current code."""
     ckpt = torch.load(checkpoint, map_location="cpu", weights_only=True)
     cfg = TrainConfig(**ckpt["config"])
     if cfg.model == "constant":
         raise ValueError("the constant baseline (M0) is a reference, not a model to deploy")
     torch.save({"format": FORMAT, "config": ckpt["config"], "model": ckpt["model"], "epoch": ckpt["epoch"],
-                "heads": [(h.name, h.kind, h.n_classes) for h in heads],
+                "heads": head_layout(checkpoint_heads(ckpt)),
                 "preprocess": {"screen_top": SCREEN_TOP, "factor": factor, "hud_masked": True,
                                "rate_hz": 15},
                 "val_metrics": metrics or {}}, out)
@@ -65,23 +71,27 @@ class Predictor:
         self.device = pick_device(device)
         # heads and preprocessing as stored in the file: files exported before a head is added
         # to HEADS still load, and a model trained at another pooling factor gets its own input
-        heads = tuple(Head(name, kind, n_classes) for name, kind, n_classes in data["heads"])
+        heads = heads_from_layout(data["heads"])
         self.factor = data["preprocess"]["factor"]
         self.model = build_model(self.config, pretrained=False, heads=heads)    # weights from the file
         self.model.load_state_dict(data["model"])
         self.model.to(self.device).eval()
         self.heads = {h.name: h for h in heads}
         self.frames: deque[np.ndarray] = deque(maxlen=self.config.n_stack)
+        self.motion: float | None = None          # mean |change| vs the previous input, None at the start
 
     def reset(self) -> None:
         """Forget the frame history (new race)."""
         self.frames.clear()
+        self.motion = None
 
     @torch.no_grad()
     def predict(self, obs: np.ndarray) -> dict:
         """Add one screen frame and return every head: probabilities for class heads (array),
         a probability for binary heads, a value for regression heads."""
         frame = preprocess(obs, self.factor)
+        self.motion = (float(np.abs(frame.astype(np.int16) - self.frames[-1]).mean())
+                       if self.frames else None)
         if not self.frames:                       # start of a race: repeat the first frame, as in training
             self.frames.extend([frame] * (self.config.n_stack - 1))
         self.frames.append(frame)
@@ -98,11 +108,16 @@ class Predictor:
                 out[name] = float(y[0])
         return out
 
-    def perception(self, obs: np.ndarray, t: float, moving: bool = True) -> Perception:
-        """Model outputs in the form the guidance policy expects. ``moving`` comes from the live
-        loop (the model does not predict it). Heads the model does not have keep their defaults;
-        with a ``steer_to_line_8`` head, ``steer_angle`` and ``steer_side`` are filled from it."""
+    def perception(self, obs: np.ndarray, t: float, moving: bool | None = None) -> Perception:
+        """Model outputs in the form the guidance policy expects. ``moving``: given by the caller,
+        or (None) from the frame change since the previous call (> MOVING_DIFF; False on the first
+        frame). MOVING_DIFF assumes a call every 4th emulator frame (15 Hz, the training rate);
+        at another rate pass ``moving`` or retune it. Heads the model does not have keep their
+        defaults; with a ``steer_to_line_8`` head, ``steer_angle`` and ``steer_side`` are filled
+        from it."""
         p = self.predict(obs)
+        if moving is None:
+            moving = self.motion is not None and self.motion > MOVING_DIFF
         steer = p.get("steer_to_line_8")            # bearing to the line 8 tiles ahead, radians
         return Perception(t=t, turn_class_8=int(np.argmax(p["turn_class_8"])),
                           turn_class_16=int(np.argmax(p["turn_class_16"])),
