@@ -91,6 +91,7 @@ TONE_GAP = 0.1            # silence between two tones
 PERSIST = 2               # a condition must hold for this many consecutive steps (anti-flicker)
 WRONG_WAY_PERSIST = 0.6   # seconds of wrong_way_p > 0.5 before warning
 CORRECT_ANGLE = 0.44      # rad (25 deg): heading this far off the line -> corrective nudge
+FEWER_CUES_ANGLE = 0.70   # rad (40 deg): with fewer_cues, below this a nudge toward the next turn is skipped
 CONTRADICTION_WINDOW = 0.5  # no opposite-direction turn message within this time
 COOLDOWN = {"WRONG_WAY": 3.0, "BACK": 1.5, "NUDGE": 0.9, "NOW": 1.2, "SOON": 3.0,
             "STRAIGHT": 2.0, "NICE": 8.0}
@@ -159,6 +160,7 @@ class GuidancePolicy:
     _soon_said_for: tuple = (0, -1e9)                   # (direction, time) of the pending SOON
     _pending_nice: bool = False
     log: list = field(default_factory=list)
+    fewer_cues: bool = False                             # live-demo option: fewer nudges, no gentle SOON
 
     # ---- candidate messages from the current perception, most urgent first ------------------
     # Timing: "NOW" must reach the player ~1.3 s before the turn (speech + reaction), i.e. ~25
@@ -166,22 +168,33 @@ class GuidancePolicy:
     # the 1-3 s warning. Each turn is announced once; "STRAIGHT" closes it.
     def _candidates(self, p: Perception):
         out = []
-        if p.wrong_way_p > 0.5:
+        backwards = p.wrong_way_p > 0.5
+        if backwards:
             self._wrong_since = p.t if self._wrong_since is None else self._wrong_since
             if p.t - self._wrong_since >= WRONG_WAY_PERSIST:
                 out.append("WRONG_WAY")
+            if self.fewer_cues:
+                # turn messages would contradict the U-turn. Not the default: in the closed loop
+                # (Dec 9, 11 tracks x 3 seeds) it cost 0.09 laps with speech, 0.06 with tones
+                return out
         else:
             self._wrong_since = None
-        if p.wrong_way_p > 0.5:
+        c32, c16 = getattr(p, f"turn_class_{self.now_horizon}"), p.turn_class_16
+        # No "near the edge" nudge: the oracle's road margin is a distance between tile centres,
+        # >= 1 on road, so a "< 1 tile from the edge" rule never fired for it (only for a model's
+        # continuous margin). Making it fire (1.25 / 1.5) cost 0.05 laps in the closed loop (Dec 9).
+        angle = abs(p.steer_angle) if p.moving and p.steer_angle is not None else 0.0
+        needs_nudge = angle > CORRECT_ANGLE
+        if self.fewer_cues and needs_nudge and angle <= FEWER_CUES_ANGLE:
+            # moderately off the line: skip a nudge toward an upcoming turn, the turn cue covers it
+            upcoming = p.next_turn_dir or (0 if c32 == STRAIGHT else (1 if c32 in (RIGHT, SHARP_RIGHT) else -1))
+            needs_nudge = p.steer_side != upcoming
+        if backwards:
             pass        # facing backwards: the bearing to the line ahead is ~180 deg, its sign arbitrary
         elif p.road_margin < 0 and p.steer_side:
             out.append("BACK_RIGHT" if p.steer_side > 0 else "BACK_LEFT")
-        elif p.steer_side and p.moving and p.steer_angle is not None and abs(p.steer_angle) > CORRECT_ANGLE:
-            # No "near the edge" nudge: the oracle's road margin is a distance between tile centres,
-            # >= 1 on road, so a "< 1 tile from the edge" rule never fired for it (only for a model's
-            # continuous margin). Making it fire (1.25 / 1.5) cost 0.05 laps in the closed loop (Dec 9).
+        elif p.steer_side and needs_nudge:
             out.append("NUDGE_RIGHT" if p.steer_side > 0 else "NUDGE_LEFT")
-        c32, c16 = getattr(p, f"turn_class_{self.now_horizon}"), p.turn_class_16
         if not p.moving:
             pass
         elif c32 != STRAIGHT:
@@ -196,8 +209,10 @@ class GuidancePolicy:
         elif p.warning_p > 0.5:
             direction = p.next_turn_dir or (0 if c16 == STRAIGHT else (+1 if c16 in (RIGHT, SHARP_RIGHT) else -1))
             if direction:
-                sharp = abs(p.next_turn_angle) >= SHARP_NEXT_TURN
-                out.append(("SHARP_" if sharp else "") + ("RIGHT" if direction > 0 else "LEFT") + "_SOON")
+                sharp = (abs(p.next_turn_angle) >= SHARP_NEXT_TURN
+                         or (self.fewer_cues and c16 in (SHARP_LEFT, SHARP_RIGHT)))
+                if sharp or not self.fewer_cues:
+                    out.append(("SHARP_" if sharp else "") + ("RIGHT" if direction > 0 else "LEFT") + "_SOON")
         return sorted(out, key=lambda n: TOKENS[n].priority)
 
     def _allowed(self, name, t):
@@ -234,7 +249,7 @@ class GuidancePolicy:
             if busy and tok.priority >= self.speaking.token.priority:
                 continue                                  # wait; only more urgent interrupts
             return self._say(tok, p.t)
-        if not busy and self.enable_fun and self._pending_nice:
+        if not busy and not (self.fewer_cues and p.wrong_way_p > 0.5) and self.enable_fun and self._pending_nice:
             self._pending_nice = False
             if p.t - self._last_said.get("NICE", -1e9) >= COOLDOWN["NICE"]:
                 return self._say(TOKENS["NICE"], p.t)
