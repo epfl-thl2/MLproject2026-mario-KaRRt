@@ -168,14 +168,17 @@ class GuidancePolicy:
     # the 1-3 s warning. Each turn is announced once; "STRAIGHT" closes it.
     def _candidates(self, p: Perception):
         out = []
-        if p.wrong_way_p > 0.5:
+        backwards = p.wrong_way_p > 0.5
+        if backwards:
             self._wrong_since = p.t if self._wrong_since is None else self._wrong_since
             if p.t - self._wrong_since >= WRONG_WAY_PERSIST:
-                return ["WRONG_WAY"]
-            # facing backwards: the bearing to the line ahead is ~180 deg, its sign arbitrary, and
-            # turn messages would contradict the U-turn; say nothing until the warning
-            return []
-        self._wrong_since = None
+                out.append("WRONG_WAY")
+            if self.fewer_cues:
+                # turn messages would contradict the U-turn. Not the default: in the closed loop
+                # (Dec 9, 11 tracks x 3 seeds) it cost 0.09 laps with speech, 0.06 with tones
+                return out
+        else:
+            self._wrong_since = None
         c32, c16 = getattr(p, f"turn_class_{self.now_horizon}"), p.turn_class_16
         # No "near the edge" nudge: the oracle's road margin is a distance between tile centres,
         # >= 1 on road, so a "< 1 tile from the edge" rule never fired for it (only for a model's
@@ -186,7 +189,9 @@ class GuidancePolicy:
             # moderately off the line: skip a nudge toward an upcoming turn, the turn cue covers it
             upcoming = p.next_turn_dir or (0 if c32 == STRAIGHT else (1 if c32 in (RIGHT, SHARP_RIGHT) else -1))
             needs_nudge = p.steer_side != upcoming
-        if p.road_margin < 0 and p.steer_side:
+        if backwards:
+            pass        # facing backwards: the bearing to the line ahead is ~180 deg, its sign arbitrary
+        elif p.road_margin < 0 and p.steer_side:
             out.append("BACK_RIGHT" if p.steer_side > 0 else "BACK_LEFT")
         elif p.steer_side and needs_nudge:
             out.append("NUDGE_RIGHT" if p.steer_side > 0 else "NUDGE_LEFT")
@@ -244,7 +249,7 @@ class GuidancePolicy:
             if busy and tok.priority >= self.speaking.token.priority:
                 continue                                  # wait; only more urgent interrupts
             return self._say(tok, p.t)
-        if not busy and p.wrong_way_p <= 0.5 and self.enable_fun and self._pending_nice:
+        if not busy and not (self.fewer_cues and p.wrong_way_p > 0.5) and self.enable_fun and self._pending_nice:
             self._pending_nice = False
             if p.t - self._last_said.get("NICE", -1e9) >= COOLDOWN["NICE"]:
                 return self._say(TOKENS["NICE"], p.t)

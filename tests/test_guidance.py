@@ -45,9 +45,10 @@ def test_wrong_way_interrupts_and_has_priority():
 
 @pytest.mark.parametrize("tones", [False, True])
 @pytest.mark.parametrize("turn", [frame(c32=LEFT), frame(warn=1.0, next_turn_dir=-1)])
-def test_wrong_way_suppresses_turns_even_before_warning(tones, turn):
+def test_fewer_cues_suppresses_turns_while_wrong_way(tones, turn):
     backwards = dict(turn, wrong_way_p=1.0)
-    assert run_policy([backwards] * 30, tones=tones) == ["WRONG_WAY"]
+    assert run_policy([backwards] * 30, tones=tones, fewer_cues=True) == ["WRONG_WAY"]
+    assert len(run_policy([backwards] * 30, tones=tones)) > 1        # default: turn cues as evaluated
 
 
 def test_no_nudge_near_the_edge_without_a_heading_error():
