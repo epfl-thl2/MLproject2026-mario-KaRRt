@@ -91,7 +91,6 @@ TONE_GAP = 0.1            # silence between two tones
 PERSIST = 2               # a condition must hold for this many consecutive steps (anti-flicker)
 WRONG_WAY_PERSIST = 0.6   # seconds of wrong_way_p > 0.5 before warning
 CORRECT_ANGLE = 0.44      # rad (25 deg): heading this far off the line -> corrective nudge
-EDGE_MARGIN = 1.0         # tiles: closer than this to the edge -> nudge
 CONTRADICTION_WINDOW = 0.5  # no opposite-direction turn message within this time
 COOLDOWN = {"WRONG_WAY": 3.0, "BACK": 1.5, "NUDGE": 0.9, "NOW": 1.2, "SOON": 3.0,
             "STRAIGHT": 2.0, "NICE": 8.0}
@@ -177,8 +176,10 @@ class GuidancePolicy:
             pass        # facing backwards: the bearing to the line ahead is ~180 deg, its sign arbitrary
         elif p.road_margin < 0 and p.steer_side:
             out.append("BACK_RIGHT" if p.steer_side > 0 else "BACK_LEFT")
-        elif p.steer_side and (0 <= p.road_margin < EDGE_MARGIN or
-                               (p.moving and p.steer_angle is not None and abs(p.steer_angle) > CORRECT_ANGLE)):
+        elif p.steer_side and p.moving and p.steer_angle is not None and abs(p.steer_angle) > CORRECT_ANGLE:
+            # No "near the edge" nudge: the oracle's road margin is a distance between tile centres,
+            # >= 1 on road, so a "< 1 tile from the edge" rule never fired for it (only for a model's
+            # continuous margin). Making it fire (1.25 / 1.5) cost 0.05 laps in the closed loop (Dec 9).
             out.append("NUDGE_RIGHT" if p.steer_side > 0 else "NUDGE_LEFT")
         c32, c16 = getattr(p, f"turn_class_{self.now_horizon}"), p.turn_class_16
         if not p.moving:
