@@ -43,6 +43,12 @@ def test_wrong_way_interrupts_and_has_priority():
     assert said[0] == "LEFT_NOW" and "WRONG_WAY" in said
 
 
+def test_no_nudge_near_the_edge_without_a_heading_error():
+    # on road and close to the edge, but heading along the line: nothing to correct
+    assert run_policy([frame(margin=0.5, steer_side=+1, steer_angle=0.1)] * 10) == []
+    assert run_policy([frame(margin=0.5, steer_side=+1, steer_angle=0.6)] * 10) == ["NUDGE_RIGHT"]
+
+
 def test_off_road_uses_steer_side():
     said = run_policy([frame(margin=-3.0, steer_side=+1)] * 10)
     assert said and said[0] == "BACK_RIGHT"

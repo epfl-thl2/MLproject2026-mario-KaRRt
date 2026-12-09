@@ -24,7 +24,7 @@ from torch.utils.data import DataLoader, WeightedRandomSampler
 from smk import splits
 from smk.dataset import (BOT_PLAYER, IGNORE, REPO, Run, RunFiles, SMKDataset, cap_runs_per_track, class_weights,
                          find_runs, load_runs, split_by_run, split_by_track_lists, track_frame_weights)
-from smk.guidance import CORRECT_ANGLE, EDGE_MARGIN
+from smk.guidance import CORRECT_ANGLE
 from smk.models import HEADS, MAIN_HEAD, Head, build_model, head_layout, heads_from_layout, heads_in_state_dict
 
 log = logging.getLogger(__name__)
@@ -159,9 +159,9 @@ def side_accuracy(pred: np.ndarray, true: np.ndarray, deadband: float = SIDE_DEA
 
 
 def guidance_uses_side(bearing: np.ndarray, road_margin: np.ndarray) -> np.ndarray:
-    """Frames where the guidance turns ``steer_side`` into a message: off the road or near the edge
-    (``BACK`` / ``NUDGE``) or heading more than ``CORRECT_ANGLE`` away from the line (``NUDGE``)."""
-    return (road_margin < EDGE_MARGIN) | (np.abs(bearing) > CORRECT_ANGLE)        # NaN compares False
+    """Frames where the guidance turns ``steer_side`` into a message: off the road (``BACK``) or
+    heading more than ``CORRECT_ANGLE`` away from the line (``NUDGE``)."""
+    return (road_margin < 0) | (np.abs(bearing) > CORRECT_ANGLE)        # NaN compares False
 
 
 def evaluate(model: nn.Module, loader: DataLoader, device: torch.device, heads=HEADS) -> dict:

@@ -25,8 +25,8 @@ defined as in training (smk.training.evaluate):
     wrong_way, moving   every step
     steer_side          steering head only; not driving the wrong way (the bearing is then ~180 deg
                         and its sign arbitrary), line > 5 deg to one side (as side_acc)
-    steer_side_guided   same, on the steps where the guidance uses the side: off road, within
-                        1 tile of the edge or > 25 deg off the line (as side_acc_guided)
+    steer_side_guided   same, on the steps where the guidance uses the side: off road or
+                        > 25 deg off the line (as side_acc_guided)
 
 Writes runs/closed_loop/results.jsonl (one line per run) and prints a summary table.
 """
