@@ -332,6 +332,17 @@ def test_load_split_trains_on_a_subset_of_the_train_tracks(three_tracks):
         load_split(TrainConfig(train_tracks=["B"], holdout_track="A"))
 
 
+def test_train_tracks_are_listed_once_and_each_keeps_a_training_run(three_tracks):
+    with pytest.raises(ValueError, match="more than once"):
+        load_split(TrainConfig(train_tracks=["A", "A"]))                       # would be labelled -t2
+    with pytest.raises(ValueError, match=r"no training runs on \['B'\]"):
+        load_split(TrainConfig(train_tracks=["A", "B"], players=["bot"]))      # the bot has no run on B
+    train, _ = load_split(TrainConfig(train_tracks=["A"], players=["bot"]))
+    assert tracks_of(train) == ["A"]
+    with pytest.raises(ValueError, match=r"no training runs on \['B'\]"):
+        load_split(TrainConfig(train_tracks=["A", "B"], split="runs", val_runs=["run_B0"]))  # B's only run validates
+
+
 def test_players_select_the_training_runs_only(three_tracks):
     train, val = load_split(TrainConfig())
     assert "bot" in {r.player for r in train} and {r.player for r in val} == {"p", "q"}   # never the bot
