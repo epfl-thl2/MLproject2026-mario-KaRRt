@@ -73,11 +73,11 @@ The **real camera experiment** is off the critical path: it needs only models th
 
 ### Rita: models (critical path)
 
-- [ ] **Tue:** merges, relabel, rerender (above).
-- [ ] **Tue–Wed:** add the `steer_to_line_8` head (regression, + = right), trained like `road_margin`. `Predictor.perception()` fills `steer_side = sign(steer_to_line_8)` and `steer_angle = steer_to_line_8`, and builds the model from the heads stored in the file (#7 review).
-- [ ] **Tue:** put the two current M2 exports, trained without and with `--camera-p` (#8), on the drive for the camera experiment (re-export them if needed, 5 min).
-- [ ] **Wed:** train M2 with the head on all 10 training tracks (human + bot runs), validate on Ghost Valley 2, and **export by 18:00** to the drive.
-- [ ] **Wed night:** cross-validation, M2 with the head, 3 seeds, **last-epoch** scores (#9 review), same epoch budget for every model. With 10 training tracks there are 10 folds instead of 7 (~40 % more time): if it does not fit, hold out only the tracks with human runs (as `cross_validate.py` does since #11). If the machine has time, also M2 without bot runs (`--players`, training runs only, as in the #11 review).
+- [x] **Tue:** merges, relabel, rerender (above).
+- [x] **Tue–Wed:** add the `steer_to_line_8` head (regression, + = right), trained like `road_margin`. `Predictor.perception()` fills `steer_side = sign(steer_to_line_8)` and `steer_angle = steer_to_line_8`, and builds the model from the heads stored in the file (#7 review).
+- [x] **Tue:** put the two current M2 exports, trained without and with `--camera-p` (#8), on the drive for the camera experiment (re-export them if needed, 5 min). *Done Dec 10 (late).*
+- [x] **Wed:** train M2 with the head on all 10 training tracks (human + bot runs), validate on Ghost Valley 2, and **export by 18:00** to the drive. *Exported at 23:25 (`m2-final`, `m2-cam-final`), on the drive Dec 10.*
+- [ ] **Wed night:** cross-validation, M2 with the head, 3 seeds, **last-epoch** scores (#9 review), same epoch budget for every model. With 10 training tracks there are 10 folds instead of 7 (~40 % more time): if it does not fit, hold out only the tracks with human runs (as `cross_validate.py` does since #11). If the machine has time, also M2 without bot runs (`--players`, training runs only, as in the #11 review). *Partly done: 1 seed (11 folds, 0.42 ± 0.12, [results](10_results.md)); seeds 1 and 2 still to run. Without bot runs: one Ghost Valley 2 run instead of a cross-validation.*
 - **Bring Thursday:** the cross-validation table (mean ± std over tracks), Ghost Valley 2 with vs without bot data.
 
 ### Kenza: closed loop, report
