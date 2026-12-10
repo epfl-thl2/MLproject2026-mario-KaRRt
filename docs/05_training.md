@@ -135,7 +135,7 @@ message = policy.step(perception)             # smk.guidance.GuidancePolicy
 
 ## 8. Results
 
-Current labels, one seed, best epoch on the validation set.
+**The current results are in [10_results.md](10_results.md).** This section keeps the first results (Dec 3) for reference: one player's runs, earlier data, not comparable with the current ones. One seed, best epoch on the validation set.
 
 **Track split**: validated on Ghost Valley 2 (3 runs), a track never seen in training. Trained on one player's runs only (the team's runs on the Drive were not included yet): 36 runs on 5 of the 7 training tracks (Mario Circuit 1, Donut Plains 1, Ghost Valley 1, Choco Island 1, Bowser Castle 2), 23 of them on Mario Circuit 1. Bowser Castle 1 and 3 had no runs yet.
 
@@ -155,7 +155,7 @@ Reading: the models learn the task on a track they have seen but transfer poorly
 
 - The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; leave-one-track-out cross-validation (§4) avoids it by scoring the final epoch, and the final numbers come from the test tracks, evaluated once at the end.
 - One validation track (Ghost Valley 2), recorded by one player with clean runs only so far: few wrong-way frames, so the `wrong_way` scores are not meaningful until the planned messy runs are recorded.
-- Label version: the results above use the current labels (thresholds scaled with the horizon, see [03_labels.md](03_labels.md)). The earlier single-track numbers (macro-F1 ≈ 0.81 on Mario Circuit 1) used the first version, with the same 15° / 60° thresholds at every horizon, and are not comparable. The labels will be regenerated (`make_labels.py`) once the line-match fix (#14) is merged, and the table above updated. Classes absent from a validation set show `n/a` and are left out of macro-F1.
+- Label version: the results above use the current labels (thresholds scaled with the horizon, see [03_labels.md](03_labels.md)). The earlier single-track numbers (macro-F1 ≈ 0.81 on Mario Circuit 1) used the first version, with the same 15° / 60° thresholds at every horizon, and are not comparable. The labels were regenerated after the line-match fix (#14); the current results ([10_results.md](10_results.md)) use them. Classes absent from a validation set show `n/a` and are left out of macro-F1.
 - M4 receives the 2×-pooled frames upsampled back to 112 × 256, so the ResNet sees an interpolated image rather than the real pixels. Loading the frames at full resolution (`factor=1`, `upsample=1`) would fix this but keeps 4× more pixels in memory (all frames are loaded at once), so it is left for later.
 - Some tracks share a theme (Ghost Valley 1 / 2, the Bowser Castles, Mario Circuit 1 / 2), so holding one out can mean "unseen layout, seen theme". The test tracks cover both cases (Mario Circuit 2: seen theme; Vanilla Lake 1: new theme) and are reported separately.
 - Loss weights, width and epochs are first choices, not tuned.
