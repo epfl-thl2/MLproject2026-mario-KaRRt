@@ -43,9 +43,37 @@ def test_wrong_way_interrupts_and_has_priority():
     assert said[0] == "LEFT_NOW" and "WRONG_WAY" in said
 
 
+@pytest.mark.parametrize("tones", [False, True])
+@pytest.mark.parametrize("turn", [frame(c32=LEFT), frame(warn=1.0, next_turn_dir=-1)])
+def test_fewer_cues_suppresses_turns_while_wrong_way(tones, turn):
+    backwards = dict(turn, wrong_way_p=1.0)
+    assert run_policy([backwards] * 30, tones=tones, fewer_cues=True) == ["WRONG_WAY"]
+    assert len(run_policy([backwards] * 30, tones=tones)) > 1        # default: turn cues as evaluated
+
+
+def test_no_nudge_near_the_edge_without_a_heading_error():
+    # on road and close to the edge, but heading along the line: nothing to correct
+    assert run_policy([frame(margin=0.5, steer_side=+1, steer_angle=0.1)] * 10) == []
+    assert run_policy([frame(margin=0.5, steer_side=+1, steer_angle=0.6)] * 10) == ["NUDGE_RIGHT"]
+
+
 def test_off_road_uses_steer_side():
     said = run_policy([frame(margin=-3.0, steer_side=+1)] * 10)
     assert said and said[0] == "BACK_RIGHT"
+
+
+def test_fewer_cues_is_opt_in_and_keeps_sharp_turns_and_recovery():
+    slight_drift = frame(warn=1, next_turn_dir=-1, margin=2.0, steer_side=-1, steer_angle=-0.5)
+    assert run_policy([slight_drift] * 10, fewer_cues=True) == []       # toward the turn, < 40 deg: skipped
+    assert run_policy([slight_drift] * 10)[0] == "NUDGE_LEFT"            # default policy unchanged
+    far_off = dict(slight_drift, steer_angle=-0.8)
+    assert run_policy([far_off] * 10, fewer_cues=True) == ["NUDGE_LEFT"]
+    away = dict(slight_drift, steer_side=+1, steer_angle=0.5)
+    assert run_policy([away] * 10, fewer_cues=True) == ["NUDGE_RIGHT"]  # against the turn: kept
+    assert run_policy([frame(c32=LEFT)] * 10, fewer_cues=True) == ["LEFT_NOW"]
+    sharp = frame(warn=1, next_turn_dir=-1, next_turn_angle=-1.8)
+    assert run_policy([sharp] * 10, fewer_cues=True) == ["SHARP_LEFT_SOON"]
+    assert run_policy([frame(margin=-3, steer_side=1)] * 10, fewer_cues=True) == ["BACK_RIGHT"]
 
 
 def test_driver_reacts_only_after_speech_and_reaction():

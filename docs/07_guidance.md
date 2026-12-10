@@ -8,6 +8,8 @@
  RAM oracle (Kenza)   ─┘   (~15 Hz)       (rules)                       └▶ audio-only driver (Kenza)
 ```
 
+See the [live copilot guide](08_live_copilot.md) for keyboard play, speech playback, and demo capture.
+
 ## 1. Interface (agreed Nov 26)
 
 ### `Perception` — what the policy consumes (one per step, ~15 Hz)
@@ -21,7 +23,7 @@
 | `road_margin` | tiles to the road edge (< 0 off road) | `road_margin` head | RAM labels |
 | `steer_side`, `steer_angle` | which way / how far (rad, + right) to turn to point at the line 8 tiles ahead | `steer_to_line_8` head (regression, since Dec 8) | `steer_to_line_8` |
 | `next_turn_dir`, `next_turn_angle` | direction / total angle of the next turn | **optional new heads** (`next_turn_dir` class, `next_turn_angle` regression); 0 = unknown | labels |
-| `moving` | kart is moving (no turn messages during the countdown) | **live loop**: e.g. frame difference | speed > 2 tiles/s |
+| `moving` | kart is moving (no turn messages during the countdown) | `Predictor`: mean change between consecutive model inputs > 2.0 (`MOVING_DIFF`) | speed > 2 tiles/s |
 
 All new fields have neutral defaults, so a model without those heads still works (no corrections, `SOON` direction from `turn_class_16`). The labels `steer_to_line_{8,16,32}` are now produced by `make_labels.py`.
 
@@ -31,7 +33,7 @@ All new fields have neutral defaults, so a model without those heads still works
 |---|---|---|---|
 | 0 | `WRONG_WAY` | "Wrong way! Turn around." | wrong-way for ≥ 0.6 s |
 | 1 | `BACK_LEFT/RIGHT` | "Back left!" | off road; side from `steer_side` |
-| 1 | `NUDGE_LEFT/RIGHT` | "Bit left." | < 1 tile from the edge, **or heading > 25° off the line** |
+| 1 | `NUDGE_LEFT/RIGHT` | "Bit left." | heading > 25° off the line (on road, moving) |
 | 2 | `LEFT/RIGHT_NOW`, `SHARP_*_NOW` | "Left!", "Hard left!" | turn in the **32-tile** horizon (≈ 1.3 s ahead at full speed), once per turn |
 | 3 | `LEFT/RIGHT_SOON`, `SHARP_*_SOON` | "Sharp left ahead, slow down." | 1–3 s warning, once per turn |
 | 3 | `STRAIGHT` | "Straight." | announced turn no longer in the 16-tile horizon |
@@ -40,6 +42,8 @@ All new fields have neutral defaults, so a model without those heads still works
 TTS should key on `message.token.name` (phrases and voices are free to change). `message.duration` is the policy's speech-length estimate (0.32 s / word + 0.15 s); **Rihab: please replace it with measured TTS durations.**
 
 **Policy rules:** a candidate must persist for 2 steps (anti-flicker); per-family cooldowns; one message at a time, only a more urgent one interrupts; no opposite-direction turn message within 0.5 s; each turn is announced once (`SOON` then `NOW`), closed by `STRAIGHT`; **no `NUDGE` / `BACK` while driving the wrong way** (added Dec 2: facing backwards, the bearing to the line ahead is ~180° and its sign arbitrary, so corrections contradicted the U-turn).
+
+**Fewer cues** (`GuidancePolicy(fewer_cues=True)`, `live.py --fewer-cues`, off by default and not yet evaluated in the closed loop): no ordinary `SOON` (sharp ones stay), and a `NUDGE` toward the upcoming turn only when the heading is > 40° off the line (`FEWER_CUES_ANGLE`) instead of 25°; and nothing but `WRONG_WAY` while `wrong_way_p > 0.5` (no turn cues or praise during a U-turn, which cost 0.09 laps with speech in the closed loop on Dec 9, so it is not the default).
 
 **Tone mode** (`GuidancePolicy(tones=True)`, section 7): `NOW`, `NUDGE` and `BACK` are rendered as short stereo tones on a second audio channel (`message.modality == "tone"`); the rest stays spoken. A tone may play over speech, except over a more urgent message (`WRONG_WAY`). Tone spec per token for the audio stage: `smk.guidance.TONE_SPEC` (pan, frequency, beeps, duration 0.08–0.2 s).
 
@@ -64,7 +68,9 @@ It is a deliberately simple, explicit model — the point is a repeatable, objec
 - **oracle**: policy on RAM perception → audio-only driver (3 seeds = 3 reaction-time draws);
 - **tones**, **tones_fast**, **tones_h16**: oracle with stereo tone cues (section 7);
 - **autopilot**: sighted RAM autopilot (rough ceiling; note it cannot recover once off road).
-- *model*: policy on the vision model's predictions — to add once a model is exported.
+- **model**, **model_tones**: the same policy, driver and rate on an exported vision model's predictions (`--model checkpoints/<run>/model.pt`, `smk.inference.Predictor` on the rendered screen every 4th frame), with speech / tones. `moving` comes from frame differences, not RAM. A model without the `steer_to_line_8` head gives no `NUDGE` / `BACK` corrections, and no model predicts `next_turn_dir` / `next_turn_angle` (the `SOON` direction comes from `turn_class_16`). Each run also records how often the model's perception agrees with the oracle's on the guidance steps once the race has started, on the steps where each output is defined as in training: turn class at 32 tiles (kart within 10 tiles of the line), wrong way and moving (every step), and, with a steering head and not driving the wrong way, the steer side (line > 5° to one side, as `side_acc`) and the steer side where the guidance uses it (off road or > 25° off the line, as `side_acc_guided`).
+
+`moving` from frames (Dec 8): on 7 train / val tracks, 60 s of oracle-guided driving, a threshold of 2.0 on the mean absolute change of the (56 × 128, HUD-masked) model input agrees with "speed > 2 tiles/s" on 88–99 % of steps, and misses < 6 % of moving steps. Most disagreements are the kart turning while slow or stuck on a wall: the view rotates, so the screen changes. The threshold of 1.0 first used in the live loop fires during the countdown on Bowser Castle (the lava animation changes the screen by ~1.1).
 
 Test tracks are refused unless `--final`. Metrics: progress along the line (laps, signed, unwrapped), laps completed, off-road and wrong-way fraction of moving time, messages per minute, token mix.
 
@@ -97,7 +103,7 @@ Test tracks are refused unless `--final`. Metrics: progress along the line (laps
 
 - **Stereo tone cues**: tested, section 7 — same driving, 4× less speech. Recommended for the live demo; whether they actually help a person can only be judged with people.
 - **Driver model**: the remaining gap to a human (Kenza: ~3 laps in 90 s on Bowser Castle) is now on the driver side (fixed-duration turn holds, always-right U-turn). Worth one improvement before the model condition, e.g. a U-turn toward the line and turns held until `STRAIGHT` with corrections.
-- **Model condition**: plug Rita's exported model into `closed_loop.py` (Perception from model heads) → oracle vs model gap = cost of imperfect perception.
+- **Model condition**: in `closed_loop.py` since Dec 8 (section 4); results once the model with the steering head is exported → oracle vs model gap = cost of imperfect perception.
 - **Requests**: Rita — `steer_to_line_8` head (+ optionally `next_turn_dir` / `next_turn_angle`); Rihab — `moving` flag from frames, measured TTS durations, tone cues from `TONE_SPEC` (tones on their own channel, mixed over speech).
 - Fewer messages: tune cooldowns/thresholds against messages/min, with lap completion as the constraint.
 

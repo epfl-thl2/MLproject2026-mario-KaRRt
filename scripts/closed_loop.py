@@ -3,6 +3,7 @@
     python scripts/closed_loop.py                                   # train + val tracks, all conditions
     python scripts/closed_loop.py --tracks MarioCircuit1 --conditions oracle --seeds 0
     python scripts/closed_loop.py --final                           # also the frozen test tracks
+    python scripts/closed_loop.py --conditions oracle model model_tones --model checkpoints/<run>/model.pt
 
 Conditions:
     none       driver holds the accelerator, never steers (floor)
@@ -10,8 +11,22 @@ Conditions:
     tones      same, steering tokens (NOW / NUDGE / BACK) as stereo tones; same reaction time
     tones_fast tones, with a faster reaction to tones (sensitivity check)
     tones_h16  tones, NOW triggered from the 16-tile horizon instead of 32 (tones arrive sooner)
+    model      guidance from an exported vision model (--model) on the rendered frames, speech.
+               Same policy, rate (every 4th frame) and driver as oracle; `moving` from frame
+               differences, not RAM. Without a steering head (steer_to_line_8) it gives no
+               NUDGE / BACK corrections.
+    model_tones  same, with tones
     autopilot  sighted RAM autopilot (ceiling, not a guidance condition)
-    (model     guidance from the vision model's predictions: to be added once a model is exported)
+
+For the model conditions each run also records how often the model's perception agrees with the
+oracle's on the guidance steps once the race has started, on the steps where each output is
+defined as in training (smk.training.evaluate):
+    turn_class_32       kart within DEFAULT_MAX_OFFSET (10 tiles) of the line (the `geo` mask)
+    wrong_way, moving   every step
+    steer_side          steering head only; not driving the wrong way (the bearing is then ~180 deg
+                        and its sign arbitrary), line > 5 deg to one side (as side_acc)
+    steer_side_guided   same, on the steps where the guidance uses the side: off road or
+                        > 25 deg off the line (as side_acc_guided)
 
 Writes runs/closed_loop/results.jsonl (one line per run) and prints a summary table.
 """
@@ -25,18 +40,45 @@ import numpy as np
 from smk import splits
 from smk.autopilot import Autopilot
 from smk.blind_driver import TONE_REACTION_FAST, BlindDriver, NoGuidanceDriver
+from smk.dataset import DEFAULT_MAX_OFFSET
 from smk.env import GAME_MODE_RACE, REPO, action, make_env, physics_map
 from smk.guidance import GuidancePolicy
+from smk.inference import Predictor
 from smk.oracle import OracleLabeler
 from smk.reference import Reference
 from smk.track import SURFACE_ROAD, surface_category
+from smk.training import SIDE_DEADBAND, guidance_uses_side
 
 OUT = REPO / "runs" / "closed_loop"
-GUIDED = ("oracle", "tones", "tones_fast", "tones_h16")
+MODEL = ("model", "model_tones")
+GUIDED = ("oracle", "tones", "tones_fast", "tones_h16") + MODEL
+TONES = ("tones", "tones_fast", "tones_h16", "model_tones")
 POLICY_EVERY = 4   # frames: guidance runs at 15 Hz, like the vision model will
 
 
-def run_episode(track, condition, seed, seconds):
+AGREEMENT = ("turn_class_32", "wrong_way", "moving", "steer_side", "steer_side_guided")
+
+
+def agreement(model_p, oracle_p, lateral_offset):
+    """Per-step agreement of the model's perception with the oracle's; None where an output is not
+    defined (masked in training), see the module docstring."""
+    out = dict.fromkeys(AGREEMENT)
+    if abs(lateral_offset) <= DEFAULT_MAX_OFFSET:
+        out["turn_class_32"] = model_p.turn_class_32 == oracle_p.turn_class_32
+    out["wrong_way"] = (model_p.wrong_way_p > 0.5) == (oracle_p.wrong_way_p > 0.5)
+    out["moving"] = model_p.moving == oracle_p.moving
+    if model_p.steer_angle is not None and oracle_p.wrong_way_p <= 0.5:
+        same_side = model_p.steer_side == oracle_p.steer_side
+        if abs(oracle_p.steer_angle) > SIDE_DEADBAND:
+            out["steer_side"] = same_side
+        if oracle_p.steer_side and guidance_uses_side(oracle_p.steer_angle, oracle_p.road_margin):
+            out["steer_side_guided"] = same_side
+    return out
+
+
+def run_episode(track, condition, seed, seconds, predictor=None):
+    if condition in MODEL and predictor is None:
+        raise ValueError(f"condition {condition!r} needs an exported model (--model)")
     env = make_env(state=f"{track}.TimeTrial")
     env.reset()
     obs, _, _, _, info = env.step(action(env))
@@ -44,7 +86,7 @@ def run_episode(track, condition, seed, seconds):
     ref = Reference.load(track)
     oracle = OracleLabeler(ref, phys)
     guided = condition in GUIDED
-    policy = GuidancePolicy(tones=condition.startswith("tones"),
+    policy = GuidancePolicy(tones=condition in TONES,
                             now_horizon=16 if condition == "tones_h16" else 32) if guided else None
     if condition == "tones_fast":
         driver = BlindDriver(seed, tone_reaction=TONE_REACTION_FAST)
@@ -59,15 +101,25 @@ def run_episode(track, condition, seed, seconds):
     off_road = wrong = moving = 0
     offsets = []
     lap_start = None
+    agree = {k: [] for k in AGREEMENT}
+    if predictor is not None:
+        predictor.reset()
     for f in range(n_frames):
         t = f / 60
         lab = oracle.update(info)
         if policy is not None and f % POLICY_EVERY == 0:
-            msg = policy.step(OracleLabeler.perception(lab, t))
+            p = OracleLabeler.perception(lab, t)
+            if condition in MODEL:
+                oracle_p, p = p, predictor.perception(obs, t)       # moving from frame differences
+                if info["game_mode"] == GAME_MODE_RACE and started is not None:
+                    for k, v in agreement(p, oracle_p, lab["lateral_offset"]).items():
+                        if v is not None:
+                            agree[k].append(v)
+            msg = policy.step(p)
             if msg:
                 driver.hear(msg)
         btns = driver.buttons(info) if condition == "autopilot" else driver.buttons(t, f)
-        _, _, _, _, info = env.step(action(env, *btns))
+        obs, _, _, _, info = env.step(action(env, *btns))
         if info["game_mode"] != GAME_MODE_RACE:
             continue
         if started is None and lab["speed"] > 0.5:
@@ -87,7 +139,7 @@ def run_episode(track, condition, seed, seconds):
     env.close()
     minutes = max(moving, 1) / 3600
     msgs = policy.log if policy else []
-    return {
+    row = {
         "track": track, "condition": condition, "seed": seed, "seconds": seconds,
         "laps_completed": laps,
         "progress_laps": round(oracle.progress / ref.length, 3),
@@ -99,6 +151,9 @@ def run_episode(track, condition, seed, seconds):
         "spoken_per_min": round(sum(m.modality == "speech" for m in msgs) / minutes, 1),
         "tokens": dict(Counter(m.token.name for m in msgs)),
     }
+    if condition in MODEL:
+        row["agreement"] = {k: round(float(np.mean(v)), 3) if v else None for k, v in agree.items()}
+    return row
 
 
 def main():
@@ -108,7 +163,16 @@ def main():
     p.add_argument("--seeds", nargs="*", type=int, default=[0, 1, 2])
     p.add_argument("--seconds", type=float, default=90)
     p.add_argument("--final", action="store_true", help="allow the frozen test tracks")
+    p.add_argument("--model", help="exported model file (scripts/export_model.py), for the model conditions")
     args = p.parse_args()
+    unknown = set(args.conditions) - set(GUIDED) - {"none", "autopilot"}
+    if unknown:
+        raise SystemExit(f"unknown conditions: {sorted(unknown)}")
+    predictor = None
+    if set(args.conditions) & set(MODEL):
+        if not args.model:
+            raise SystemExit("the model conditions need --model <exported model.pt>")
+        predictor = Predictor(args.model)
     tracks = args.tracks or splits.tracks("train") + splits.tracks("val")
     for tr in tracks:
         if splits.split_of(tr) == "test" and not args.final:
@@ -120,14 +184,18 @@ def main():
             for cond in args.conditions:
                 for seed in (args.seeds if cond in GUIDED else [0]):
                     t0 = time.time()
-                    r = run_episode(tr, cond, seed, args.seconds)
+                    r = run_episode(tr, cond, seed, args.seconds,
+                                    predictor if cond in MODEL else None)
                     r["split"] = splits.split_of(tr)
+                    if cond in MODEL:
+                        r["model"] = str(args.model)
                     fh.write(json.dumps(r) + "\n")
                     rows.append(r)
                     print(f"{tr:14s} {cond:10s} seed {seed}  laps {r['laps_completed']}  "
                           f"progress {r['progress_laps']:5.2f}  off-road {r['off_road_frac']:.0%}  "
                           f"wrong-way {r['wrong_way_frac']:.0%}  msgs/min {r['messages_per_min']:5.1f}  "
-                          f"({time.time() - t0:.0f}s)")
+                          f"({time.time() - t0:.0f}s)"
+                          + (f"  agree turn32 {r['agreement']['turn_class_32']}" if cond in MODEL else ""))
 
 
 if __name__ == "__main__":

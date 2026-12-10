@@ -366,6 +366,7 @@ def test_side_accuracy_ignores_bearings_inside_the_deadband():
 
 
 def test_guided_side_frames_match_the_guidance_rules():
-    bearing = np.deg2rad([2.0, 30.0, -10.0, 10.0, np.nan])
-    road_margin = np.array([3.0, 3.0, 0.5, -1.0, 0.2])
-    assert list(guidance_uses_side(bearing, road_margin)) == [False, True, True, True, True]
+    # NUDGE: > 25 deg off the line; BACK: off road (no "near the edge" rule, see smk.guidance)
+    bearing = np.deg2rad([2.0, 30.0, -10.0, 10.0, np.nan, np.nan])
+    road_margin = np.array([3.0, 3.0, 0.5, -1.0, 0.2, -0.5])
+    assert list(guidance_uses_side(bearing, road_margin)) == [False, True, False, True, False, True]

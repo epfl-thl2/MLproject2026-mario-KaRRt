@@ -5,7 +5,7 @@
 Thursday's meeting is our last chance to get the professor's input before the freeze, so we bring results, not plans. Four things to show:
 
 1. **The model in the loop.** Closed-loop progress with oracle vs model perception (the cost of imperfect perception), and a demo video of a live lap guided by the model.
-2. **An honest generalisation number.** Leave-one-track-out cross-validation, scored on the last epoch, with BC1 and BC3 in training.
+2. **An honest generalisation number.** Leave-one-track-out cross-validation, scored on the last epoch, on the 10 training tracks.
 3. **A real camera number.** The same frames, clean vs filmed with a phone, for models trained with and without camera augmentation. Today's camera result uses our own synthetic degradations, so it cannot tell whether they look like a real camera (#8 review).
 4. **The report outline**, with every table and figure assigned to a person.
 
@@ -18,7 +18,7 @@ Thursday's meeting is our last chance to get the professor's input before the fr
 | Closed loop | ✅ Oracle only: no guidance 0.42 → speech 0.92 → tones 1.02 laps in 90 s (8 tracks, 3 seeds) |
 | Model in the closed loop and live | ❌ Blocked: the model has no steering head, so it gives no `NUDGE` / `BACK` corrections |
 | Camera robustness | ⏳ Synthetic only: `camera_degrade` (#8), tested with the same degradations used in training. ❌ No real phone footage yet |
-| Data | ✅ BC1 + BC3 runs on the drive; 34 bot runs. ❌ The 5 tracks without a reference (CI2, DP2, KB1, MC3, MC4) still have none |
+| Data | ✅ BC1 + BC3 runs on the drive; 34 bot runs. ✅ Dec 8: DP2, MC3, MC4 have references and are training tracks (#20): **10 training tracks**. ❌ CI2 and KB1 have no reference (no lap ≥ 95 % on road) |
 
 ## Critical path
 
@@ -67,7 +67,7 @@ The **real camera experiment** is off the critical path: it needs only models th
 - `rerender.py` on the BC1 and BC3 runs from the drive (they have no frames yet).
 - Everyone pulls `main`.
 
-**One decision for the team:** the 5 tracks without a reference stay out of the split for the final results. A reference lap alone is not enough: each track would also need 2–3 runs, and the split must not change after Tuesday. We list them as future work.
+**Training tracks (updated Dec 8, #20):** Rita made references for Donut Plains 2, Mario Circuit 3 and Mario Circuit 4 from human laps, so they are now **training tracks (7 → 10)**. Validation (Ghost Valley 2) and test (Mario Circuit 2, Vanilla Lake 1) are unchanged, and the change is logged in `configs/splits.json`. Choco Island 2 and Koopa Beach 1 stay out (no lap reached 95 % on road) and are listed as future work. Human runs on them before today's recordings: Donut Plains 2 (3), Mario Circuit 3 and 4 (1 each), so they carry little weight unless the bot or today's sessions add runs. **No more split changes after this one.**
 
 ## Tasks
 
@@ -76,15 +76,15 @@ The **real camera experiment** is off the critical path: it needs only models th
 - [ ] **Tue:** merges, relabel, rerender (above).
 - [ ] **Tue–Wed:** add the `steer_to_line_8` head (regression, + = right), trained like `road_margin`. `Predictor.perception()` fills `steer_side = sign(steer_to_line_8)` and `steer_angle = steer_to_line_8`, and builds the model from the heads stored in the file (#7 review).
 - [ ] **Tue:** put the two current M2 exports, trained without and with `--camera-p` (#8), on the drive for the camera experiment (re-export them if needed, 5 min).
-- [ ] **Wed:** train M2 with the head on all 7 training tracks (human + bot runs), validate on Ghost Valley 2, and **export by 18:00** to the drive.
-- [ ] **Wed night:** cross-validation, M2 with the head, 3 seeds, **last-epoch** scores (#9 review), same epoch budget for every model. If the machine has time, also M2 without bot runs (`--players`, training runs only, as in the #11 review).
+- [ ] **Wed:** train M2 with the head on all 10 training tracks (human + bot runs), validate on Ghost Valley 2, and **export by 18:00** to the drive.
+- [ ] **Wed night:** cross-validation, M2 with the head, 3 seeds, **last-epoch** scores (#9 review), same epoch budget for every model. With 10 training tracks there are 10 folds instead of 7 (~40 % more time): if it does not fit, hold out only the tracks with human runs (as `cross_validate.py` does since #11). If the machine has time, also M2 without bot runs (`--players`, training runs only, as in the #11 review).
 - **Bring Thursday:** the cross-validation table (mean ± std over tracks), Ghost Valley 2 with vs without bot data.
 
 ### Kenza: closed loop, report
 
 - [ ] **Tue:** merge #14; small PR making the `stable_retro` import lazy in `smk/env.py` and removing `collect_ignore` in `tests/conftest.py` (#10 review).
 - [ ] **Tue–Wed:** `model` condition in `scripts/closed_loop.py`: `Predictor` on the rendered frames every 4th emulator frame, `moving` from frame differences (not RAM), with speech and with tones. Test it with the current export (no steering head) first.
-- [ ] **Wed–Thu morning:** with Rita's export, run the closed loop: no guidance / oracle / model, speech and tones, 8 tracks × 3 seeds (~10 min). Also the current export without the head, as an ablation (perception without corrections).
+- [ ] **Wed–Thu morning:** with Rita's export, run the closed loop: no guidance / oracle / model, speech and tones, 11 tracks (10 train + Ghost Valley 2) × 3 seeds (~15 min). Also the current export without the head, as an ablation (perception without corrections).
 - [ ] **Wed:** `--tones` in the live loop (stereo mixer, tones on a second channel), so Rihab's demo can use them.
 - [ ] **Tue–Wed:** report outline, 4 pages: sections, each table and figure, who owns it. Shared on Wednesday evening.
 - **Bring Thursday:** the oracle vs model table, the outline.
@@ -110,7 +110,7 @@ Kenza helps with the capture on Tuesday (one drives, one checks the phone framin
 4. **Before the freeze, ask:**
    - Test evaluation: once, Mario Circuit 2 (theme seen in training) and Vanilla Lake 1 (new theme) reported separately. OK?
    - Camera: is the 2-lap phone set enough for the report, or should we film the test tracks once at the freeze too?
-   - With 7 training tracks, is a negative generalisation result acceptable if we show what we ruled out (model size, pretraining, balancing, camera augmentation)?
+   - With 10 training tracks, is a negative generalisation result acceptable if we show what we ruled out (model size, pretraining, balancing, camera augmentation)?
    - Anything the professor expects in the report that this plan does not produce.
 
 ## After Thursday
