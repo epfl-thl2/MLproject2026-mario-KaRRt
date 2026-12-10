@@ -214,6 +214,7 @@ class TrainConfig:
     max_runs_per_track: int | None = None   # keep at most this many training runs per track
     balance_tracks: bool = False        # sample so every training track counts the same per epoch
     players: list[str] | None = None    # train only on these players' runs (folder names, e.g. "rita", "bot")
+    train_tracks: list[str] | None = None   # train only on these train tracks (all by default)
     val_runs: list[str] = field(default_factory=list)
 
 
@@ -238,6 +239,16 @@ def load_split(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
 
 def _split_runs(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
     train_tracks, val_tracks = splits.tracks("train"), splits.tracks("val")
+    if cfg.train_tracks:                      # a subset, e.g. to measure the effect of the number of tracks
+        unknown = sorted(set(cfg.train_tracks) - set(train_tracks))
+        if unknown:
+            raise ValueError(f"{unknown} are not train tracks {train_tracks}")
+        repeated = sorted({t for t in cfg.train_tracks if cfg.train_tracks.count(t) > 1})
+        if repeated:
+            raise ValueError(f"train_tracks lists {repeated} more than once")
+        if cfg.holdout_track:
+            raise ValueError("train_tracks and holdout_track cannot be combined")
+        train_tracks = [t for t in train_tracks if t in cfg.train_tracks]
     if cfg.holdout_track:
         pool = train_tracks + val_tracks
         if cfg.split != "tracks":
@@ -248,8 +259,9 @@ def _split_runs(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
         train_tracks = [t for t in pool if t != cfg.holdout_track]
         val_tracks = [cfg.holdout_track]
     if cfg.split == "tracks":
-        runs = load_runs(select_files(find_runs(tracks=train_tracks + val_tracks), val_tracks, cfg.players))
-        train_runs, val_runs = split_by_track_lists(runs, train_tracks, val_tracks)
+        files = select_files(find_runs(tracks=train_tracks + val_tracks), val_tracks, cfg.players)
+        _require_train_tracks(cfg, {f.track for f in files if f.track in train_tracks})   # before loading frames
+        train_runs, val_runs = split_by_track_lists(load_runs(files), train_tracks, val_tracks)
         if not train_runs or not val_runs:
             raise ValueError(f"need runs on both the train tracks {train_tracks} and the val tracks "
                              f"{val_tracks} (with frames and labels: make_labels.py + rerender.py)")
@@ -261,7 +273,18 @@ def _split_runs(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
         raise ValueError("need at least 2 runs with frames and labels (make_labels.py + rerender.py)")
     if not cfg.val_runs:
         log.warning("no --val-runs given: random validation split (may contain no hard scenarios)")
-    return split_by_run(runs, seed=cfg.seed, val_names=cfg.val_runs or None)
+    train_runs, val_runs = split_by_run(runs, seed=cfg.seed, val_names=cfg.val_runs or None)
+    _require_train_tracks(cfg, {r.track for r in train_runs})
+    return train_runs, val_runs
+
+
+def _require_train_tracks(cfg: TrainConfig, tracks_with_runs: set[str]) -> None:
+    """With ``cfg.train_tracks``, every selected track must keep a training run (after ``cfg.players``
+    and the validation runs are taken out), so a run labelled -tN really trains on N tracks."""
+    empty = sorted(set(cfg.train_tracks or []) - tracks_with_runs)
+    if empty:
+        raise ValueError(f"no training runs on {empty} (players: {cfg.players or 'all'}), "
+                         f"so the run would train on fewer than the {len(cfg.train_tracks)} selected tracks")
 
 
 def select_files(found: list[RunFiles], val_tracks, players=None) -> list[RunFiles]:

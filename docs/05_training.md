@@ -70,6 +70,8 @@ VAL=(20261124-153813 20261124-164733 20261124-183442)
 .venv/bin/python scripts/train.py --model cnn --n-stack 4 --balance-tracks
 ```
 
+**Number of training tracks.** `--train-tracks A B ...` trains on a subset of the train tracks (validation unchanged; not combinable with `--holdout-track`), e.g. to measure how the unseen-track score changes with the number of training tracks; run names and labels show the count (`cnn-s4-t4`). Each track may be listed once and must keep at least one training run after `--players`, otherwise training stops with an error, so `-tN` always means N tracks.
+
 **Players.** By default every player folder under `data/raw/` is used, including the `bot` runs of `scripts/autorecord.py`. `--players rita kenza rihab` trains only on those players' runs, e.g. to compare training with and without bot data; run names and labels show the selection (`cnn-s4-kenza+rihab+rita`). Validation is the same whatever `--players` is: every human player's runs on the validation track(s), never the bot's, so the compared models are scored on the same runs.
 
 ## 4. Seeds and comparison
