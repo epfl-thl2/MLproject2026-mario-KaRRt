@@ -8,3 +8,4 @@
 *.blg
 build.log
 report.pdf
+figures/*.png

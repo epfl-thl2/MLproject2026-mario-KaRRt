@@ -85,13 +85,14 @@ test use human runs only.
 
 \begin{table}[t]
 \centering
-\caption{Frozen split. Samples are 15\,Hz frames. \todo{update counts}}
+\caption{Frozen split. Samples are 15\,Hz frames; 70\,\% of the training samples come from the bot. \todo{update counts}}
 \label{tab:split}
-\begin{tabular}{@{}lll@{}}
+\small
+\begin{tabular}{@{}lp{2.6cm}l@{}}
 \toprule
 Part & Tracks & Data \\
 \midrule
-Train & MC1, MC3, MC4, DP1, DP2, GV1, CI1, BC1--3 & 143 runs, 171k samples (70\,\% bot) \\
+Train & 10: MC1, 3, 4; DP1, 2; GV1; CI1; BC1--3 & 143 runs, 171k samples \\
 Validation & Ghost Valley 2 & 5 human runs, 11k samples \\
 Test & Mario Circuit 2, Vanilla Lake 1 & 7 human runs \\
 \bottomrule
@@ -206,8 +207,20 @@ Oracle, tones & 0.83 $\pm$ 0.02 & \final{--} \\
 \end{tabular}
 \end{table}
 
-\todo{Figure: one lap of Mario Circuit 1, trajectory with and without guidance, messages marked
-along the track (closed\_loop log).}
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/closed_loop_MarioCircuit1.pdf}
+\caption{Closed loop on Mario Circuit~1 (a training track): the simulated audio-only driver in
+90\,s, same seed (0) in all three runs, \texttt{m2-final} with tones in the middle. Markers show
+where each message started. Without guidance the driver goes straight into the first wall. With the
+model's guidance it takes the first turn, then loses the road and is sent round in loops by
+contradicting turn cues and wrong-way alarms; with perfect guidance it completes more than a lap,
+often off the road but almost always heading the right way. Over 6 seeds on this track: 0.07, 0.47 and
+0.99 laps. Reproduce: \texttt{scripts/figure\_closed\_loop.py}.}
+\label{fig:closed}
+\end{figure*}
+
+\Cref{fig:closed} shows one run of each on Mario Circuit~1.
 
 \textbf{The live copilot.} The copilot runs at 60\,fps on a laptop: one prediction takes 1\,ms on
 CPU. Following our supervisor's advice, the cues are played as short recorded clips in a
