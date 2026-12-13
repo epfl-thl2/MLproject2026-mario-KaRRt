@@ -62,7 +62,7 @@ VAL=(20261124-153813 20261124-164733 20261124-183442)
 
 **Track balance.** The training runs are unevenly spread over tracks (Mario Circuit 1: 23 of 36 runs, about 60 % of the samples on Dec 3), so the model can learn that track's look more than turns in general. Two options, to compare against the unbalanced default:
 
-- `--max-runs-per-track N`: keep at most N training runs per track (a random subset drawn with `--seed`; validation runs are never capped). Equal data per track, but fewer samples.
+- `--max-runs-per-track N`: about N training runs per track: every human run is kept, and bot runs (a random subset drawn with `--seed`) fill the track up to N; a track with N human runs or more keeps them all and no bot run. Validation runs are never capped. Roughly equal data per track, but fewer samples. Until Dec 13 the subset was drawn among all runs, so bot runs could replace human ones (`m2-final` used 27 of its 45 human training runs).
 - `--balance-tracks`: keep every run but draw the samples of each epoch so every training track counts the same (`WeightedRandomSampler`, with replacement). The loss class weights and positive weights are computed on that same balanced distribution, so they match the class mix the model actually sees.
 
 ```bash

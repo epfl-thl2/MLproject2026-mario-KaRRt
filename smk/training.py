@@ -211,7 +211,7 @@ class TrainConfig:
     device: str = "auto"
     split: str = "tracks"               # "tracks" (frozen split, configs/splits.json) or "runs"
     holdout_track: str | None = None    # leave-one-track-out: validate on this train / val track
-    max_runs_per_track: int | None = None   # keep at most this many training runs per track
+    max_runs_per_track: int | None = None   # ~this many training runs per track: all human, bots fill up
     balance_tracks: bool = False        # sample so every training track counts the same per epoch
     players: list[str] | None = None    # train only on these players' runs (folder names, e.g. "rita", "bot")
     train_tracks: list[str] | None = None   # train only on these train tracks (all by default)
@@ -219,8 +219,9 @@ class TrainConfig:
 
 
 def load_split(cfg: TrainConfig) -> tuple[list[Run], list[Run]]:
-    """(train, val) runs for ``cfg.split``, with at most ``cfg.max_runs_per_track`` training runs
-    per track (random subset drawn with ``cfg.seed``). Test-track runs are never loaded, so they
+    """(train, val) runs for ``cfg.split``, with about ``cfg.max_runs_per_track`` training runs
+    per track (all human runs, bot runs drawn with ``cfg.seed``; smk.dataset.cap_runs_per_track).
+    Test-track runs are never loaded, so they
     cannot leak into training or model selection.
 
     'tracks': runs of the train tracks / of the val tracks of the frozen split (smk.splits).
