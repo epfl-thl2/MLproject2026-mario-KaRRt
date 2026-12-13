@@ -14,6 +14,19 @@ new race starts.
 ``moving`` (no turn instructions while the kart stands, e.g. the countdown) is not a model output:
 by default it comes from the frames themselves, the mean absolute change between two consecutive
 model inputs (HUD masked), as the live loop does without RAM.
+
+``perception()`` calibrates two outputs for the guidance policy, whose thresholds were set on the
+oracle's exact values (``predict()`` returns the raw outputs):
+- ``steer_angle`` is multiplied by ``steer_scale`` (STEER_SCALE = 3). The model regresses towards
+  zero (mean |angle| 13 deg vs 66 deg for the oracle in the closed loop), so it almost never
+  reached the 25 deg nudge threshold; x3 = a nudge from about 8 deg of predicted angle. The side
+  (sign) is unchanged.
+- ``wrong_way_p`` is remapped so that 0.5 (the policy's threshold) corresponds to a model
+  probability of ``wrong_way_threshold`` (WRONG_WAY_THRESHOLD = 0.9): the model raised 2.5x as
+  many wrong-way warnings as the oracle, and they override the nudges.
+Both were chosen with m2-final in the closed loop on the train / val tracks only (4 settings on
+seeds 0-2, confirmed on seeds 3-5: progress 0.40 -> 0.52 laps with speech, oracle 0.77; see
+docs/07_guidance.md). ``steer_scale=1, wrong_way_threshold=0.5`` gives the raw behaviour.
 """
 from __future__ import annotations
 
@@ -32,6 +45,16 @@ SCREEN_TOP = 112             # rows kept from the 224-row screen (rerender.py cr
 FORMAT = "smk-model-v1"      # bump if the export file layout changes
 MOVING_DIFF = 2.0            # mean |change| (0-255) between consecutive model inputs (every 4th frame):
                              # the kart moves. 2.0 agrees best with RAM speed > 2 tiles/s on 7 tracks
+STEER_SCALE = 3.0            # predicted steer angle x this, for the guidance (module docstring)
+WRONG_WAY_THRESHOLD = 0.9    # model wrong-way probability treated as the policy's 0.5
+
+
+def calibrate_wrong_way(p: float, threshold: float = WRONG_WAY_THRESHOLD) -> float:
+    """Monotone piecewise-linear map of [0, 1] onto [0, 1] taking ``threshold`` to 0.5, so that
+    ``calibrate_wrong_way(p) > 0.5`` exactly when ``p > threshold``."""
+    if not 0 < threshold < 1:
+        raise ValueError(f"wrong_way_threshold must be in (0, 1), got {threshold}")
+    return 0.5 * p / threshold if p <= threshold else 0.5 + 0.5 * (p - threshold) / (1 - threshold)
 
 
 def preprocess(obs: np.ndarray, factor: int = DEFAULT_FACTOR) -> np.ndarray:
@@ -63,7 +86,10 @@ def export(checkpoint: Path, out: Path, metrics: dict | None = None, factor: int
 class Predictor:
     """Stateful wrapper around an exported model: frames in, head outputs / Perception out."""
 
-    def __init__(self, path: str | Path, device: str = "cpu"):
+    def __init__(self, path: str | Path, device: str = "cpu", steer_scale: float = STEER_SCALE,
+                 wrong_way_threshold: float = WRONG_WAY_THRESHOLD):
+        calibrate_wrong_way(0.0, wrong_way_threshold)          # validates the threshold
+        self.steer_scale, self.wrong_way_threshold = float(steer_scale), float(wrong_way_threshold)
         data = torch.load(path, map_location="cpu", weights_only=True)
         if data.get("format") != FORMAT:
             raise ValueError(f"{path}: not an exported model (run scripts/export_model.py)")
@@ -114,14 +140,17 @@ class Predictor:
         frame). MOVING_DIFF assumes a call every 4th emulator frame (15 Hz, the training rate);
         at another rate pass ``moving`` or retune it. Heads the model does not have keep their
         defaults; with a ``steer_to_line_8`` head, ``steer_angle`` and ``steer_side`` are filled
-        from it."""
+        from it. ``steer_angle`` and ``wrong_way_p`` are calibrated (module docstring)."""
         p = self.predict(obs)
         if moving is None:
             moving = self.motion is not None and self.motion > MOVING_DIFF
         steer = p.get("steer_to_line_8")            # bearing to the line 8 tiles ahead, radians
+        if steer is not None:
+            steer = steer * self.steer_scale
         return Perception(t=t, turn_class_8=int(np.argmax(p["turn_class_8"])),
                           turn_class_16=int(np.argmax(p["turn_class_16"])),
                           turn_class_32=int(np.argmax(p["turn_class_32"])),
-                          warning_p=p["turn_warning"], wrong_way_p=p["wrong_way"],
+                          warning_p=p["turn_warning"],
+                          wrong_way_p=calibrate_wrong_way(p["wrong_way"], self.wrong_way_threshold),
                           road_margin=p["road_margin"], moving=moving, steer_angle=steer,
                           steer_side=0 if steer is None else int(np.sign(steer)))
