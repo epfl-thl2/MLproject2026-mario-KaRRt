@@ -34,6 +34,13 @@ Run the commands below from the repository root. Generate the Time Trial start s
 
 This opens Mario Circuit 1 Time Trial with guidance from the RAM oracle. Hold **X** to accelerate, steer with the **arrow keys**, and press **Esc** to quit. See the [live copilot guide](docs/08_live_copilot.md) for speech setup, checkpoints, demo recording, and verification status.
 
+With Mario's voice (clips on the shared drive, copied into `data/voices/`; see [Mario voice in English or Swedish](docs/08_live_copilot.md#mario-voice-in-english-or-swedish)):
+
+```bash
+.venv/bin/python scripts/live.py --voice-dir data/voices/mario --tones       # English
+.venv/bin/python scripts/live.py --voice-dir data/voices/mario-sv --tones    # Swedish
+```
+
 ## Recording gameplay
 
 ```bash

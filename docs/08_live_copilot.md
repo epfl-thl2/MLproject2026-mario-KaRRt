@@ -27,8 +27,34 @@ The emulator targets 60 fps and the guidance policy runs every four frames (abou
 ```bash
 .venv/bin/python scripts/voice_lines.py --csv voice_lines.csv
 .venv/bin/python scripts/voice_lines.py --check data/voices/mario
-.venv/bin/python scripts/live.py --voice-dir data/voices/mario --tones
 ```
+
+### Mario voice in English or Swedish
+
+The copilot is meant for the professor's young nephew, who is Swedish, so we generated Mario's voice (fish.audio) in **English** and in **Swedish**. The clips are on the shared drive, not in git (`data/` is ignored). Only the folder passed to `--voice-dir` selects the language: the guidance is the same.
+
+1. Copy the two folders from the drive into the repository: `data/voices/mario/` (English) and `data/voices/mario-sv/` (Swedish), each with 21 files named after the cues.
+2. Check them: `.venv/bin/python scripts/voice_lines.py --check data/voices/mario-sv` should report `21 / 21`.
+3. Run the copilot in the language you want (hold **X**, arrows to steer, **Esc** to quit; headphones for the tones):
+
+```bash
+.venv/bin/python scripts/live.py --voice-dir data/voices/mario --tones       # English
+.venv/bin/python scripts/live.py --voice-dir data/voices/mario-sv --tones    # Swedish
+```
+
+Add `--checkpoint checkpoints/m2-final/model.pt` for guidance from the model instead of the RAM oracle, `--state <Course>.TimeTrial` for another track. Without `--tones`, the steering cues are spoken too (all 21 clips are in both folders).
+
+| | English (`mario/`) | Swedish (`mario-sv/`) |
+|---|---|---|
+| Start (`GO`) | “Let's-a go!” | “Nu kör vi!” |
+| Advance warnings | “Left turn ahead.”, “Sharp left ahead, slow down!” | “Vänstersväng snart.”, “Skarp vänster, sakta ner!” |
+| Turn now / corrections (without `--tones`) | “Left!”, “Hard left!”, “Bit left.”, “Back left!” | “Vänster!”, “Skarpt vänster!”, “Lite vänster.”, “Tillbaka, vänster!” |
+| Straight / wrong way | “Straight!”, “Oh no, wrong way! Turn around!” | “Rakt fram!”, “Oj, fel håll! Vänd om!” |
+| Laps 1–4 | “Wahoo! Lap one complete!” … “Lap four complete! One more!” | “Wahoo!” (laps 1, 3) / “Yahoo!” (laps 2, 4), cut from the Swedish clips: the full lines were too long |
+| Finish | “Lap five complete. Finish! Yahoo!” | “Varv fem klart. Mål! Yahoo!” |
+| Finish time | English, synthesized after the race | English too (not recorded) |
+
+To regenerate a clip, use the line above (or `scripts/voice_lines.py` for the English list), save it under the cue's name in the right folder, and run `--check` again. A clip for a cue overrides synthesis only in the folder it is in, so a missing Swedish clip falls back to the English computer voice, not to the English Mario clip.
 
 - To check audio quickly, run `say "Left turn ahead"` in the terminal. Add `--mute` to the live script to test gameplay and policy timing without audio. Recovery tokens such as `BACK_LEFT` mean steer left while moving forward to get back toward the driving line.
 

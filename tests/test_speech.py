@@ -103,13 +103,14 @@ def test_voice_lines_check(tmp_path):
 
 
 def test_recorded_clips_lose_their_leading_and_trailing_silence():
-    speech.pygame.mixer.init(frequency=speech.AUDIO_RATE, size=-16, channels=2)
+    """Pure sample arithmetic: no audio device needed (CI has none)."""
     rate = speech.AUDIO_RATE
     samples = np.zeros((rate, 2), "<i2")
     samples[rate // 10: rate // 2] = 5000                          # 0.1 s silence, 0.4 s sound, 0.5 s silence
     samples[-100:] = 100                                            # noise below the threshold
-    trimmed = speech.trim_silence(speech.pygame.mixer.Sound(buffer=samples.tobytes()))
-    assert abs(trimmed.get_length() - (0.4 + 0.005 + 0.05)) < 0.01
+    start, end = speech.sound_bounds(samples)
+    assert start == rate // 10 - rate // 200 and end == rate // 2 + round(0.05 * rate)
+    assert speech.sound_bounds(np.zeros((rate, 2), "<i2")) is None
 
 
 def test_only_urgent_cues_interrupt_a_lap_cue():

@@ -125,12 +125,20 @@ def trim_silence(sound, keep_end=0.05, threshold=300):
     end before the next message, so a silent tail delays the next cue (0.2-0.5 s in generated
     clips). ``threshold`` (int16 amplitude) is above the noise floor of compressed clips."""
     samples = np.frombuffer(sound.get_raw(), dtype="<i2").reshape(-1, 2)
+    bounds = sound_bounds(samples, keep_end, threshold)
+    if bounds is None:
+        return sound
+    return pygame.mixer.Sound(buffer=samples[slice(*bounds)].tobytes())
+
+
+def sound_bounds(samples, keep_end=0.05, threshold=300):
+    """(start, end) sample indices of ``samples`` (N, channels) without leading / trailing silence:
+    5 ms before the first sample >= ``threshold``, ``keep_end`` seconds after the last; None if
+    all of it is silent."""
     loud = np.flatnonzero(np.any(np.abs(samples.astype(np.int32)) >= threshold, axis=1))
     if not loud.size:
-        return sound
-    start = max(0, loud[0] - AUDIO_RATE // 200)
-    end = min(len(samples), loud[-1] + 1 + round(keep_end * AUDIO_RATE))
-    return pygame.mixer.Sound(buffer=samples[start:end].tobytes())
+        return None
+    return max(0, loud[0] - AUDIO_RATE // 200), min(len(samples), loud[-1] + 1 + round(keep_end * AUDIO_RATE))
 
 
 def trim_go_silence(sound):
