@@ -1,6 +1,6 @@
 # Training and baselines
 
-*Code: `smk/models.py`, `smk/training.py`, `smk/augment.py`, `smk/inference.py`, `smk/results.py`, `scripts/train.py`, `scripts/cross_validate.py`, `scripts/export_model.py`, `scripts/evaluate_camera.py`. Tests: `tests/test_training.py`, `tests/test_results.py`, `tests/test_augment.py`, `tests/test_inference.py` (synthetic runs, random weights).*
+*Code: `smk/models.py`, `smk/training.py`, `smk/augment.py`, `smk/inference.py`, `smk/results.py`, `scripts/train.py`, `scripts/cross_validate.py`, `scripts/export_model.py`, `scripts/evaluate_camera.py`, `scripts/evaluate_test.py`. Tests: `tests/test_training.py`, `tests/test_results.py`, `tests/test_augment.py`, `tests/test_inference.py`, `tests/test_evaluate_test.py` (synthetic runs, random weights).*
 
 Implements the first baselines of §3 Q4–Q5 of the [technical assessment](01_technical_assessment.md) on the samples of [04_dataset.md](04_dataset.md).
 
@@ -96,6 +96,14 @@ done
 
 Options other than `--tag`, `--seeds` and `--tracks` go to `train.py`. Output: a Markdown table in the terminal and `runs/cv/<tag>.md` / `.json`. Runs are named `cv-<tag>-<track>-s<seed>` and reused if finished, so an interrupted run resumes. Cost: (tracks × seeds) trainings, e.g. 6 × 3 = 18; the best validation epoch usually comes early, so `--epochs 8` keeps it to about an hour for M1 / M2 on an M3 Mac. Use the same `--epochs` for every model (8 for M1 to M4) so the comparison is like-for-like, unlike the single runs of §8 where M3 had fewer epochs.
 
+**Test evaluation (once, at the freeze).** Nothing above loads the test tracks. After the final model is chosen on cross-validation and exported, `evaluate_test.py` scores it on the human runs of Mario Circuit 2 (theme seen in training) and Vanilla Lake 1 (new theme), each reported separately and together, with the metrics of §5, the F1@16 of each run, and the F1@16 of always predicting "straight" as a floor. Render and label the test runs first (`rerender.py` / `make_labels.py` on their folders).
+
+```bash
+.venv/bin/python scripts/evaluate_test.py checkpoints/m2-final/model.pt --final
+```
+
+`--final` is required, and every evaluation is appended to `runs/test/log.jsonl` (time, model file hash, git commit, runs); a second one needs `--again`, so any repeat is deliberate and the report can say how many there were. Results: `runs/test/<time>.json`. Run it from a clean commit (it warns otherwise) and tag that commit.
+
 ## 5. Metrics
 
 | Target | Metrics |
@@ -155,7 +163,7 @@ Reading: the models learn the task on a track they have seen but transfer poorly
 
 ## 9. Limitations
 
-- The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; leave-one-track-out cross-validation (§4) avoids it by scoring the final epoch, and the final numbers come from the test tracks, evaluated once at the end.
+- The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; leave-one-track-out cross-validation (§4) avoids it by scoring the final epoch, and the final numbers come from the test tracks, evaluated once at the end (see *Test evaluation* in §4).
 - One validation track (Ghost Valley 2), recorded by one player with clean runs only so far: few wrong-way frames, so the `wrong_way` scores are not meaningful until the planned messy runs are recorded.
 - Label version: the results above use the current labels (thresholds scaled with the horizon, see [03_labels.md](03_labels.md)). The earlier single-track numbers (macro-F1 ≈ 0.81 on Mario Circuit 1) used the first version, with the same 15° / 60° thresholds at every horizon, and are not comparable. The labels were regenerated after the line-match fix (#14); the current results ([10_results.md](10_results.md)) use them. Classes absent from a validation set show `n/a` and are left out of macro-F1.
 - M4 receives the 2×-pooled frames upsampled back to 112 × 256, so the ResNet sees an interpolated image rather than the real pixels. Loading the frames at full resolution (`factor=1`, `upsample=1`) would fix this but keeps 4× more pixels in memory (all frames are loaded at once), so it is left for later.
