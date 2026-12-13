@@ -216,10 +216,18 @@ def test_torch_dataset(data):
 
 
 def test_cap_runs_per_track():
-    runs = [Run(f"{t}{i}", "p", t, np.zeros((1, 1, 1, 3), np.uint8), np.arange(1), np.ones(1, bool))
-            for t, n in (("A", 5), ("B", 2)) for i in range(n)]
+    def run(name, track, player="bot"):
+        return Run(name, player, track, np.zeros((1, 1, 1, 3), np.uint8), np.arange(1), np.ones(1, bool))
+    runs = ([run(f"A{i}", "A") for i in range(5)] + [run(f"B{i}", "B") for i in range(2)]
+            + [run("Ch0", "C", "rita"), *[run(f"C{i}", "C") for i in range(4)]]
+            + [run(f"Dh{i}", "D", "kenza") for i in range(4)] + [run("D0", "D")])
     capped = cap_runs_per_track(runs, 3, seed=0)
-    assert sum(r.track == "A" for r in capped) == 3 and [r.name for r in capped if r.track == "B"] == ["B0", "B1"]
+
+    def names(track):
+        return [r.name for r in capped if r.track == track]
+    assert len(names("A")) == 3 and names("B") == ["B0", "B1"]
+    assert "Ch0" in names("C") and len(names("C")) == 3              # human kept, bots fill up to 3
+    assert names("D") == ["Dh0", "Dh1", "Dh2", "Dh3"]                 # more humans than the cap: all, no bot
     assert [r.name for r in capped] == [r.name for r in runs if r in capped]          # original order kept
     assert [r.name for r in cap_runs_per_track(runs, 3, seed=0)] == [r.name for r in capped]
     with pytest.raises(ValueError):

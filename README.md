@@ -10,6 +10,7 @@ A real-time audio copilot that helps blind players play Super Mario Kart (SNES):
 - [Emulator go/no-go check](docs/02_emulator_check.md) — results on Apple Silicon, verified RAM map, setup instructions.
 - [Label generator](docs/03_labels.md) — reference lines, per-frame anticipation labels, checks.
 - [Dataset loader](docs/04_dataset.md) — frames ↔ labels alignment, masks, mirror augmentation, splits.
+- **[Results](docs/10_results.md)** — current results: cross-validation, new player, model and data comparisons, steering, camera, closed loop.
 - [Training and baselines](docs/05_training.md) — models M0–M2, heads, losses and balancing, seeds, metrics, outputs.
 - [Plan Nov 26 – Dec 3](docs/06_plan_nov26_dec03.md) — this week's goals, decisions and tasks per person.
 - [Guidance layer](docs/07_guidance.md) — model ↔ guidance ↔ TTS interface, oracle, audio-only driver, closed-loop results.
@@ -92,6 +93,7 @@ The [team plan](docs/06_plan_nov26_dec03.md) lists the recording quota and assig
 - `scripts/cross_validate.py` — leave-one-track-out cross-validation of one configuration.
 - `scripts/export_model.py`, `smk/inference.py` — export the best model for the live loop (`Predictor`) and measure its latency.
 - `scripts/evaluate_camera.py` — camera robustness test (clean vs synthetically degraded frames).
+- `scripts/evaluate_test.py` — final evaluation on the frozen test tracks, once, at the freeze (`--final`; every evaluation is logged in `runs/test/log.jsonl`).
 - `smk/guidance.py`, `smk/oracle.py`, `smk/blind_driver.py`, `scripts/closed_loop.py` — guidance policy, live RAM perception, audio-only driver, closed-loop evaluation.
 - `configs/splits.json` (`smk/splits.py`) — the frozen train / val / test tracks.
 - `references/` — committed reference lines (one per track).

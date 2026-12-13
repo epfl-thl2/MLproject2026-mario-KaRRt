@@ -298,8 +298,8 @@ def test_load_split_holds_out_one_track(three_tracks):
 
 def test_load_split_caps_training_runs_only(three_tracks):
     assert len(load_split(TrainConfig(players=["p"]))[0]) == 4                # A has 3 runs, B 1
-    train, val = load_split(TrainConfig(max_runs_per_track=1))
-    assert len(train) == 2 and tracks_of(train) == ["A", "B"] and tracks_of(val) == ["C"]
+    train, val = load_split(TrainConfig(max_runs_per_track=1))               # human runs are never capped
+    assert len(train) == 4 and tracks_of(train) == ["A", "B"] and tracks_of(val) == ["C"]
     train, val = load_split(TrainConfig(max_runs_per_track=1, holdout_track="B"))
     assert tracks_of(train) == ["A", "C"] and tracks_of(val) == ["B"]
 

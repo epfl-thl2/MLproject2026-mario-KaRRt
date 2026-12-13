@@ -8,7 +8,8 @@ torch = pytest.importorskip("torch")
 
 from smk.dataset import HUD_ROWS  # noqa: E402
 from smk.guidance import Perception  # noqa: E402
-from smk.inference import MOVING_DIFF, Predictor, export, preprocess  # noqa: E402
+from smk.inference import (  # noqa: E402
+    MOVING_DIFF, STEER_SCALE, WRONG_WAY_THRESHOLD, Predictor, calibrate_wrong_way, export, preprocess)
 from smk.models import HEADS, Head, build_model, head_layout  # noqa: E402
 from smk.training import TrainConfig  # noqa: E402
 
@@ -90,6 +91,32 @@ def test_exported_heads_come_from_the_checkpoint(tmp_path):
     ckpt, _ = save_checkpoint(tmp_path, heads=WITHOUT_STEER, with_layout=False, model="cnn")
     p = Predictor(export(ckpt, tmp_path / "model.pt")).perception(screen(seed=0), t=0.0)
     assert p.steer_angle is None and p.steer_side == 0
+
+
+def test_wrong_way_calibration_moves_the_threshold_to_one_half():
+    for thr in (0.5, 0.7, WRONG_WAY_THRESHOLD):
+        ps = np.linspace(0, 1, 201)
+        q = np.array([calibrate_wrong_way(p, thr) for p in ps])
+        assert q[0] == 0 and q[-1] == 1 and np.all(np.diff(q) > 0)            # monotone onto [0, 1]
+        assert np.array_equal(q > 0.5, ps > thr)                               # same decisions
+    assert calibrate_wrong_way(0.3, 0.5) == 0.3                                # 0.5 = raw
+    with pytest.raises(ValueError):
+        calibrate_wrong_way(0.3, 1.0)
+
+
+def test_perception_is_calibrated_and_predict_stays_raw(tmp_path):
+    """steer_angle = raw x steer_scale (same side); wrong_way_p remapped; scale 1 / 0.5 = raw."""
+    ckpt, _ = save_checkpoint(tmp_path, heads=(*WITHOUT_STEER, STEER), model="cnn")
+    path = export(ckpt, tmp_path / "model.pt")
+    raw = Predictor(path, steer_scale=1, wrong_way_threshold=0.5)
+    out = raw.predict(screen(seed=0))
+    raw.reset()
+    p_raw = raw.perception(screen(seed=0), t=0.0)
+    assert p_raw.steer_angle == pytest.approx(out["steer_to_line_8"])
+    assert p_raw.wrong_way_p == pytest.approx(out["wrong_way"])
+    p = Predictor(path).perception(screen(seed=0), t=0.0)                       # defaults
+    assert p.steer_angle == pytest.approx(STEER_SCALE * p_raw.steer_angle) and p.steer_side == p_raw.steer_side
+    assert p.wrong_way_p == pytest.approx(calibrate_wrong_way(out["wrong_way"], WRONG_WAY_THRESHOLD))
 
 
 def test_predictor_uses_the_pooling_factor_stored_in_the_file(tmp_path):
