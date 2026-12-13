@@ -284,16 +284,21 @@ def split_by_track(runs: list[Run], test_tracks) -> tuple[list[Run], list[Run]]:
 
 
 def cap_runs_per_track(runs: list[Run], max_runs: int, seed: int = 0) -> list[Run]:
-    """At most ``max_runs`` runs per track (a random subset drawn with ``seed`` where a track has
-    more), in the original order. Used on the training runs so one heavily recorded track does not
-    dominate; validation runs are never capped."""
+    """About ``max_runs`` runs per track, in the original order. Every human run is kept; bot runs
+    (``BOT_PLAYER``) fill the track up to ``max_runs`` (a random subset drawn with ``seed``), so a
+    track with ``max_runs`` human runs or more keeps them all and no bot run. Used on the training
+    runs so one heavily recorded track does not dominate, without replacing scarce human driving
+    by scripted runs; validation runs are never capped."""
     if max_runs < 1:
         raise ValueError("max_runs must be >= 1")
     rng = np.random.default_rng(seed)
     keep = set()
     for track in sorted({r.track for r in runs}):
-        ids = [i for i, r in enumerate(runs) if r.track == track]
-        keep.update(ids if len(ids) <= max_runs else rng.choice(ids, max_runs, replace=False).tolist())
+        human = [i for i, r in enumerate(runs) if r.track == track and r.player != BOT_PLAYER]
+        bot = [i for i, r in enumerate(runs) if r.track == track and r.player == BOT_PLAYER]
+        room = max(0, max_runs - len(human))
+        keep.update(human)
+        keep.update(bot if len(bot) <= room else rng.choice(bot, room, replace=False).tolist())
     return [r for i, r in enumerate(runs) if i in keep]
 
 

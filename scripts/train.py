@@ -64,7 +64,8 @@ def parse_args() -> tuple[TrainConfig, argparse.Namespace]:
                    help="tracks: frozen train / val tracks (configs/splits.json); "
                         "runs: validation runs chosen among the train-track runs")
     p.add_argument("--max-runs-per-track", type=int, metavar="N",
-                   help="keep at most N training runs per track (random subset, drawn with --seed)")
+                   help="about N training runs per track: every human run, bot runs (random, drawn with --seed) "
+                        "up to N")
     p.add_argument("--players", nargs="+", metavar="PLAYER",
                    help="train only on these players' runs (data/raw/<player>/), e.g. rita kenza rihab to leave out "
                         "bot runs; validation always uses every human player's runs")
