@@ -8,7 +8,8 @@ Record or generate one clip per line and name it after the cue, e.g. LEFT_NOW.mp
 .mp3, .ogg, .m4a, .aiff, .flac). Then run the copilot with ``scripts/live.py --voice-dir <folder>``;
 cues without a clip are synthesized as before. The wording can differ from the suggested line, but
 keep the meaning (and the side: LEFT / RIGHT) and keep it short: a steering cue that lasts longer
-arrives later. With --tones, the steering cues (NUDGE, BACK, *_NOW) are tones and need no clip.
+arrives later. With --tones, NUDGE and BACK are always tones and need no clip; the *_NOW cues are
+tones too, except for a turn that got no spoken warning, so record them.
 Keep voice clips out of git (e.g. under data/ or runs/).
 """
 from __future__ import annotations
@@ -21,6 +22,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from smk.guidance import TONE_SPEC  # noqa: E402
+
+ALWAYS_TONE = {n for n in TONE_SPEC if not n.endswith("_NOW")}   # with --tones
 from smk.speech import CLIP_SUFFIXES, cue_lines, find_clip  # noqa: E402
 
 
@@ -47,7 +50,7 @@ def main() -> None:
         print(f"{len(present)} / {len(lines)} cues have a clip")
         if missing:
             print("synthesized instead (no clip): " + ", ".join(
-                n + (" (tone with --tones)" if n in TONE_SPEC else "") for n in missing))
+                n + (" (tone with --tones)" if n in ALWAYS_TONE else "") for n in missing))
         if unknown:
             print("files matching no cue (check the spelling): " + ", ".join(unknown))
         return
@@ -55,12 +58,12 @@ def main() -> None:
         with args.csv.open("w", newline="") as fh:
             writer = csv.writer(fh)
             writer.writerow(["file", "line", "tone_with_--tones"])
-            writer.writerows([name, text, "yes" if name in TONE_SPEC else ""] for name, text in lines)
+            writer.writerows([name, text, "yes" if name in ALWAYS_TONE else ""] for name, text in lines)
         print(f"{len(lines)} lines written to {args.csv}")
         return
     width = max(len(name) for name, _ in lines)
     for name, text in lines:
-        print(f"{name:<{width}}  {text}" + ("   (a tone with --tones)" if name in TONE_SPEC else ""))
+        print(f"{name:<{width}}  {text}" + ("   (a tone with --tones)" if name in ALWAYS_TONE else ""))
 
 
 if __name__ == "__main__":

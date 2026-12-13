@@ -156,3 +156,26 @@ def test_tone_does_not_play_over_wrong_way():
             out.append((round(m.t, 2), m.token.name, m.end))
     ww = next(o for o in out if o[1] == "WRONG_WAY")
     assert not any(o[1].startswith("NUDGE") and ww[0] < o[0] < ww[2] for o in out)
+
+
+def test_no_straight_just_before_the_next_turn():
+    """Mario Circuit 1, Dec 13: "Straight" came 0.3 s before a right turn. Now the road must stay
+    straight for STRAIGHT_HOLD (0.5 s) first; the old rule (straight_hold=0) still says it."""
+    left = [frame(c32=LEFT, c16=LEFT, c8=LEFT)] * 10
+    gap = [frame()] * 5                                                   # 0.33 s of straight road
+    right = [frame(c32=RIGHT)] * 10
+    assert run_policy(left + gap + right) == ["LEFT_NOW", "RIGHT_NOW"]
+    assert run_policy(left + gap + right, straight_hold=0) == ["LEFT_NOW", "STRAIGHT", "RIGHT_NOW"]
+    assert run_policy(left + [frame()] * 20) == ["LEFT_NOW", "STRAIGHT"]     # a real straight
+
+
+def test_with_tones_an_unannounced_turn_is_spoken():
+    def said(frames, **kw):
+        pol = GuidancePolicy(tones=True, **kw)
+        msgs = [pol.step(Perception(t=i / 15, **f)) for i, f in enumerate(frames)]
+        return [(m.token.name, m.modality) for m in msgs if m]
+    announced = [frame()] * 3 + [frame(warn=1, next_turn_dir=+1)] * 20 + [frame(c32=RIGHT)] * 5
+    assert said(announced) == [("RIGHT_SOON", "speech"), ("RIGHT_NOW", "tone")]
+    sudden = [frame()] * 3 + [frame(c32=RIGHT)] * 5                       # no warning first
+    assert said(sudden) == [("RIGHT_NOW", "speech")]
+    assert said(sudden, speak_unannounced=False) == [("RIGHT_NOW", "tone")]
