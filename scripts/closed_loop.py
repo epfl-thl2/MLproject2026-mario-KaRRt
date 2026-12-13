@@ -31,12 +31,13 @@ The model's perception is calibrated (smk.inference: steer angle x --steer-scale
 --wrong-way-threshold; recorded with each run), so the wrong_way agreement is that of the
 calibrated decision. --steer-scale 1 --wrong-way-threshold 0.5 gives the raw model.
 
-Writes runs/closed_loop/results.jsonl (one line per run) and prints a summary table.
+Writes runs/closed_loop/results.jsonl (or --out; one line per run) and prints a summary table.
 """
 import argparse
 import json
 import time
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
 
@@ -166,6 +167,8 @@ def main():
     p.add_argument("--seeds", nargs="*", type=int, default=[0, 1, 2])
     p.add_argument("--seconds", type=float, default=90)
     p.add_argument("--final", action="store_true", help="allow the frozen test tracks")
+    p.add_argument("--out", type=Path, help="results file (default runs/closed_loop/results.jsonl); "
+                   "give each parallel run its own file")
     p.add_argument("--model", help="exported model file (scripts/export_model.py), for the model conditions")
     p.add_argument("--steer-scale", type=float, default=STEER_SCALE,
                    help="model steer angle x this for the guidance (1 = raw; smk/inference.py)")
@@ -185,9 +188,10 @@ def main():
     for tr in tracks:
         if splits.split_of(tr) == "test" and not args.final:
             raise SystemExit(f"{tr} is a frozen test track; pass --final only for the final evaluation")
-    OUT.mkdir(parents=True, exist_ok=True)
+    out = args.out or OUT / "results.jsonl"
+    out.parent.mkdir(parents=True, exist_ok=True)
     rows = []
-    with open(OUT / "results.jsonl", "a") as fh:
+    with open(out, "a", buffering=1) as fh:          # line-buffered: whole lines only
         for tr in tracks:
             for cond in args.conditions:
                 for seed in (args.seeds if cond in GUIDED else [0]):
