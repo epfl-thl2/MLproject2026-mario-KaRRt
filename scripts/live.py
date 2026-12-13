@@ -129,7 +129,9 @@ def run(args):
         sounds, tones = {}, {}
         if not args.mute:
             pygame.mixer.init(frequency=AUDIO_RATE, size=-16, channels=2, buffer=256, allowedchanges=0)
-            sounds = load_speech(args.piper_model, args.tones)
+            if args.voice_dir is not None and not args.voice_dir.is_dir():
+                raise ValueError(f"--voice-dir {args.voice_dir} is not a folder")
+            sounds = load_speech(args.piper_model, args.tones, args.voice_dir)
             if args.tones:
                 tones = {name: make_tone(*spec) for name, spec in TONE_SPEC.items()}
         if args.demo:
@@ -322,6 +324,9 @@ def main():
     parser.add_argument("--checkpoint", type=Path,
                         help="exported model.pt; defaults to RAM oracle")
     parser.add_argument("--piper-model", type=Path, help="Piper .onnx voice with adjacent .onnx.json")
+    parser.add_argument("--voice-dir", type=Path,
+                        help="folder of recorded cue clips named after the cues (scripts/voice_lines.py); "
+                             "cues without a clip are synthesized")
     parser.add_argument("--demo", type=Path, help="save gameplay and speech as an MP4 (requires ffmpeg)")
     parser.add_argument("--tones", action="store_true", help="use stereo tones for immediate steering cues")
     parser.add_argument("--fewer-cues", action="store_true",

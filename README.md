@@ -35,6 +35,13 @@ Run the commands below from the repository root. Generate the Time Trial start s
 
 This opens Mario Circuit 1 Time Trial with guidance from the RAM oracle. Hold **X** to accelerate, steer with the **arrow keys**, and press **Esc** to quit. See the [live copilot guide](docs/08_live_copilot.md) for speech setup, checkpoints, demo recording, and verification status.
 
+With Mario's voice (clips on the shared drive, copied into `data/voices/`; see [Mario voice in English or Swedish](docs/08_live_copilot.md#mario-voice-in-english-or-swedish)):
+
+```bash
+.venv/bin/python scripts/live.py --voice-dir data/voices/mario --tones       # English
+.venv/bin/python scripts/live.py --voice-dir data/voices/mario-sv --tones    # Swedish
+```
+
 ## Recording gameplay
 
 ```bash
@@ -76,7 +83,7 @@ The [team plan](docs/06_plan_nov26_dec03.md) lists the recording quota and assig
 - `integration/SuperMarioKart-Snes-v0/` — our stable-retro game integration (RAM variables, ROM hash).
 - `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`), track surfaces (`track.py`), RAM autopilot (`autopilot.py`), reference lines (`reference.py`), labels (`labels.py`), training data (`dataset.py`), models (`models.py`), training and metrics (`training.py`), camera augmentation (`augment.py`), live inference (`inference.py`), run comparison and cross-validation (`results.py`).
 - `scripts/record.py`, `scripts/rerender.py` — keyboard recorder and frame regeneration.
-- `scripts/live.py`, `scripts/benchmark_speech.py` — live voice copilot, MP4 recording, and TTS benchmarking.
+- `scripts/live.py`, `scripts/voice_lines.py`, `scripts/benchmark_speech.py` — live voice copilot (synthesized or recorded voice), MP4 recording, and TTS benchmarking.
 - `scripts/autorecord.py`, `smk/bot.py` — automatic recording: autopilot + recovery + deliberate mistakes.
 - `scripts/make_start_states.py` — Time Trial start states for all 15 unlocked courses (`<Course>.TimeTrial`).
 - `scripts/make_reference.py`, `scripts/make_labels.py` — reference line per track (`--all` for every track), labels per episode.
