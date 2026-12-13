@@ -2,6 +2,8 @@ from pathlib import Path
 import sys
 from unittest.mock import Mock, patch
 
+import pytest
+
 from smk import speech
 
 
@@ -39,3 +41,60 @@ def test_silent_say_clip_preserves_other_clips(tmp_path, monkeypatch):
     assert sounds == {"GO": cached, "FINISH": generated}
     assert run.call_count == 2
     assert [clip.name.split("-")[0] for clip in (tmp_path / "runs" / "speech-cache").glob("*.wav")] == ["FINISH"]
+
+
+def test_recorded_clips_replace_synthesis_for_their_cues(tmp_path, monkeypatch):
+    monkeypatch.setattr(speech, "REPO", tmp_path)
+    monkeypatch.setattr(speech, "TOKENS", {})
+    monkeypatch.setattr(speech, "LAP_CUES", ())
+    monkeypatch.setattr(speech, "trim_go_silence", lambda sound: sound)
+    voices = tmp_path / "voices"
+    voices.mkdir()
+    (voices / "GO.mp3").write_bytes(b"mp3")
+    recorded = Mock(get_raw=Mock(return_value=b"mario"))
+    generated = Mock(get_raw=Mock(return_value=b"say"))
+
+    def synthesize(command, *, check):
+        Path(command[-2]).write_bytes(b"wave")
+
+    def sound(file):
+        if file.endswith("GO.mp3"):
+            return recorded
+        if "speech-cache" in file and "FINISH" in file:
+            raise FileNotFoundError
+        return generated
+
+    with (
+        patch.object(speech.pygame.mixer, "Sound", side_effect=sound),
+        patch.object(speech.subprocess, "run", side_effect=synthesize) as run,
+    ):
+        sounds = speech.load_speech(voice_dir=voices)
+
+    assert sounds == {"GO": recorded, "FINISH": generated}
+    assert run.call_count == 1 and "GO" not in run.call_args.args[0][-1]      # only FINISH synthesized
+
+
+def test_unreadable_or_silent_clip_is_an_error(tmp_path):
+    clip = tmp_path / "GO.wav"
+    clip.write_bytes(b"x")
+    with patch.object(speech.pygame.mixer, "Sound", return_value=Mock(get_raw=Mock(return_value=b"\0"))):
+        with pytest.raises(ValueError, match="silent"):
+            speech.load_clip(clip)
+    with (
+        patch.object(speech.pygame.mixer, "Sound", side_effect=speech.pygame.error("bad")),
+        patch.object(speech.subprocess, "run", side_effect=speech.subprocess.CalledProcessError(1, "afconvert")),
+    ):
+        with pytest.raises(ValueError, match="convert"):
+            speech.load_clip(clip)
+
+
+def test_voice_lines_check(tmp_path):
+    from importlib.util import module_from_spec, spec_from_file_location
+    spec = spec_from_file_location("voice_lines", Path(__file__).resolve().parents[1] / "scripts" / "voice_lines.py")
+    voice_lines = module_from_spec(spec)
+    spec.loader.exec_module(voice_lines)
+    for name in ("LEFT_NOW.mp3", "GO.wav", "LEFT_NOWW.mp3", "notes.txt"):
+        (tmp_path / name).write_bytes(b"x")
+    present, missing, unknown = voice_lines.check(tmp_path)
+    assert present == ["LEFT_NOW", "GO"] and "RIGHT_NOW" in missing and unknown == ["LEFT_NOWW.mp3"]
+    assert len(present) + len(missing) == len(speech.cue_lines())

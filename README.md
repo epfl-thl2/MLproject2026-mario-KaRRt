@@ -75,7 +75,7 @@ The [team plan](docs/06_plan_nov26_dec03.md) lists the recording quota and assig
 - `integration/SuperMarioKart-Snes-v0/` — our stable-retro game integration (RAM variables, ROM hash).
 - `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`), track surfaces (`track.py`), RAM autopilot (`autopilot.py`), reference lines (`reference.py`), labels (`labels.py`), training data (`dataset.py`), models (`models.py`), training and metrics (`training.py`), camera augmentation (`augment.py`), live inference (`inference.py`), run comparison and cross-validation (`results.py`).
 - `scripts/record.py`, `scripts/rerender.py` — keyboard recorder and frame regeneration.
-- `scripts/live.py`, `scripts/benchmark_speech.py` — live voice copilot, MP4 recording, and TTS benchmarking.
+- `scripts/live.py`, `scripts/voice_lines.py`, `scripts/benchmark_speech.py` — live voice copilot (synthesized or recorded voice), MP4 recording, and TTS benchmarking.
 - `scripts/autorecord.py`, `smk/bot.py` — automatic recording: autopilot + recovery + deliberate mistakes.
 - `scripts/make_start_states.py` — Time Trial start states for all 15 unlocked courses (`<Course>.TimeTrial`).
 - `scripts/make_reference.py`, `scripts/make_labels.py` — reference line per track (`--all` for every track), labels per episode.

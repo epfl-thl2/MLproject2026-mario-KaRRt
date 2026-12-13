@@ -1,6 +1,6 @@
 # Live voice copilot and demo
 
-*Code: `scripts/live.py` (keyboard play, inference, speech and MP4 capture), `scripts/benchmark_speech.py` (synthesis timing).*
+*Code: `scripts/live.py` (keyboard play, inference, speech and MP4 capture), `smk/speech.py` (cue audio), `scripts/voice_lines.py` (lines for a recorded voice), `scripts/benchmark_speech.py` (synthesis timing).*
 
 ## 1. Run the live loop
 
@@ -22,6 +22,14 @@ The emulator targets 60 fps and the guidance policy runs every four frames (abou
 - Add `--tones` to use the [guidance layer’s stereo tones](07_guidance.md#7-stereo-tone-cues-dec-2) for immediate turns and steering corrections. Left cues play on the left and right cues play on the right. Start, finish, and advance warnings remain spoken. MP4 capture includes both audio channels.
 - The default engine is macOS `say`. The script prepares missing clips before opening the game and reuses them from `runs/speech-cache/` on later launches. If `say` generates a silent clip, that cue falls back to asynchronous live speech while the other cached clips remain available.
 - To use Piper, install `piper-tts` into the project environment and download a voice. Keep its `.onnx` and `.onnx.json` files together. Pass `--piper-model /path/to/voice.onnx` to the live script. See the [Piper CLI instructions](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/CLI.md).
+- **Recorded voice** (e.g. a character voice for a young player, as the professor suggested): `--voice-dir <folder>` plays one recorded clip per cue, named after the cue (`LEFT_NOW.mp3`, `GO.wav`, …; `.wav`, `.mp3`, `.ogg`, `.m4a`, `.aiff` or `.flac`, converted with macOS `afconvert` when pygame cannot read them). Cues without a clip are synthesized as before, and so is the finish time, which is only known after the race. `scripts/voice_lines.py` lists the 21 lines (`--csv` writes them for whoever records them) and `--check <folder>` reports which clips are missing or misnamed. The wording can change, but keep each line's meaning and side, and keep steering lines short: the policy waits for a clip to end before the next message, so a longer clip delays the next cue. With `--tones` the 8 steering cues are tones and need no clip. Keep voice clips out of git (e.g. under `data/voices/`).
+
+```bash
+.venv/bin/python scripts/voice_lines.py --csv voice_lines.csv
+.venv/bin/python scripts/voice_lines.py --check data/voices/mario
+.venv/bin/python scripts/live.py --voice-dir data/voices/mario --tones
+```
+
 - To check audio quickly, run `say "Left turn ahead"` in the terminal. Add `--mute` to the live script to test gameplay and policy timing without audio. Recovery tokens such as `BACK_LEFT` mean steer left while moving forward to get back toward the driving line.
 
 ```bash
