@@ -18,7 +18,9 @@ from smk.guidance import TONE_SPEC, TOKENS, Token
 
 AUDIO_RATE = 22050
 GO = Token("GO", 0, "Go!")
-LAP_CUES = tuple(Token(f"LAP_{n}", 4, f"Lap {word} complete!")
+# Priority 3, as STRAIGHT and the SOON warnings: those wait for a lap cue to end instead of cutting
+# it off (the policy lets only a more urgent message interrupt); NOW, BACK, NUDGE and WRONG_WAY still do.
+LAP_CUES = tuple(Token(f"LAP_{n}", 3, f"Lap {word} complete!")
                  for n, word in enumerate(("one", "two", "three", "four"), start=1))
 FINISH = Token("FINISH", 0, "Lap five complete. Finish!")
 
@@ -87,8 +89,7 @@ def load_speech(piper_model=None, tones=False, voice_dir=None):
             continue
         clip = find_clip(voice_dir, name) if voice_dir is not None else None
         if clip is not None:
-            sound = load_clip(clip)
-            sounds[name] = trim_go_silence(sound) if name == GO.name else sound
+            sounds[name] = trim_silence(load_clip(clip))
             continue
         cache_key = speech_command(token.text, "", piper_model) + voice_version
         digest = sha256("\0".join(cache_key).encode()).hexdigest()[:16]
@@ -116,6 +117,20 @@ def load_speech(piper_model=None, tones=False, voice_dir=None):
             sounds[name] = trim_go_silence(sound) if name == GO.name else sound
             clip.replace(path)
     return sounds
+
+
+def trim_silence(sound, keep_end=0.05, threshold=300):
+    """Recorded clips (``voice_dir``) without their leading and trailing silence, keeping 5 ms
+    before the onset and ``keep_end`` seconds after the last sound: the policy waits for a clip to
+    end before the next message, so a silent tail delays the next cue (0.2-0.5 s in generated
+    clips). ``threshold`` (int16 amplitude) is above the noise floor of compressed clips."""
+    samples = np.frombuffer(sound.get_raw(), dtype="<i2").reshape(-1, 2)
+    loud = np.flatnonzero(np.any(np.abs(samples.astype(np.int32)) >= threshold, axis=1))
+    if not loud.size:
+        return sound
+    start = max(0, loud[0] - AUDIO_RATE // 200)
+    end = min(len(samples), loud[-1] + 1 + round(keep_end * AUDIO_RATE))
+    return pygame.mixer.Sound(buffer=samples[start:end].tobytes())
 
 
 def trim_go_silence(sound):

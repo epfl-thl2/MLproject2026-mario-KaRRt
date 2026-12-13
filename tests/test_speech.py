@@ -2,6 +2,7 @@ from pathlib import Path
 import sys
 from unittest.mock import Mock, patch
 
+import numpy as np
 import pytest
 
 from smk import speech
@@ -48,6 +49,7 @@ def test_recorded_clips_replace_synthesis_for_their_cues(tmp_path, monkeypatch):
     monkeypatch.setattr(speech, "TOKENS", {})
     monkeypatch.setattr(speech, "LAP_CUES", ())
     monkeypatch.setattr(speech, "trim_go_silence", lambda sound: sound)
+    monkeypatch.setattr(speech, "trim_silence", lambda sound: sound)
     voices = tmp_path / "voices"
     voices.mkdir()
     (voices / "GO.mp3").write_bytes(b"mp3")
@@ -98,3 +100,21 @@ def test_voice_lines_check(tmp_path):
     present, missing, unknown = voice_lines.check(tmp_path)
     assert present == ["LEFT_NOW", "GO"] and "RIGHT_NOW" in missing and unknown == ["LEFT_NOWW.mp3"]
     assert len(present) + len(missing) == len(speech.cue_lines())
+
+
+def test_recorded_clips_lose_their_leading_and_trailing_silence():
+    speech.pygame.mixer.init(frequency=speech.AUDIO_RATE, size=-16, channels=2)
+    rate = speech.AUDIO_RATE
+    samples = np.zeros((rate, 2), "<i2")
+    samples[rate // 10: rate // 2] = 5000                          # 0.1 s silence, 0.4 s sound, 0.5 s silence
+    samples[-100:] = 100                                            # noise below the threshold
+    trimmed = speech.trim_silence(speech.pygame.mixer.Sound(buffer=samples.tobytes()))
+    assert abs(trimmed.get_length() - (0.4 + 0.005 + 0.05)) < 0.01
+
+
+def test_only_urgent_cues_interrupt_a_lap_cue():
+    """The policy lets a message interrupt only a less urgent one (lower priority number)."""
+    lap = speech.LAP_CUES[0].priority
+    tokens = speech.TOKENS
+    assert all(tokens[n].priority >= lap for n in ("STRAIGHT", "LEFT_SOON", "SHARP_RIGHT_SOON", "NICE"))
+    assert all(tokens[n].priority < lap for n in ("LEFT_NOW", "NUDGE_LEFT", "BACK_RIGHT", "WRONG_WAY"))
