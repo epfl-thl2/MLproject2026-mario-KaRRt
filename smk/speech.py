@@ -85,8 +85,8 @@ def load_speech(piper_model=None, tones=False, voice_dir=None):
     generating = False
     for token in (*TOKENS.values(), GO, *LAP_CUES, FINISH):
         name = token.name
-        if tones and name in TONE_SPEC:
-            continue
+        if tones and name in TONE_SPEC and not name.endswith("_NOW"):
+            continue                    # always a tone; a NOW is spoken when its turn had no warning
         clip = find_clip(voice_dir, name) if voice_dir is not None else None
         if clip is not None:
             sounds[name] = trim_silence(load_clip(clip))

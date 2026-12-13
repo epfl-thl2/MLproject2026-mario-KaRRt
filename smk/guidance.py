@@ -98,6 +98,8 @@ COOLDOWN = {"WRONG_WAY": 3.0, "BACK": 1.5, "NUDGE": 0.9, "NOW": 1.2, "SOON": 3.0
 SOON_MEMORY = 6.0         # a SOON is not repeated for the same direction within this time
 SHARP_NEXT_TURN = 1.57    # rad: an upcoming turn of >= 90 deg is announced as sharp
 NICE_EVERY = 3            # praise every n-th clean turn
+STRAIGHT_HOLD = 0.5       # seconds the road must stay straight (16 and 32 tiles) before "Straight":
+                          # without it "Straight" could come 0.3 s before the next turn (Dec 13)
 
 
 def speech_duration(token: Token) -> float:
@@ -161,6 +163,9 @@ class GuidancePolicy:
     _pending_nice: bool = False
     log: list = field(default_factory=list)
     fewer_cues: bool = False                             # live-demo option: fewer nudges, no gentle SOON
+    straight_hold: float = STRAIGHT_HOLD                 # 0 = the rule before Dec 13
+    speak_unannounced: bool = True                       # tones: speak a NOW whose turn had no SOON
+    _straight_since: float | None = None
 
     # ---- candidate messages from the current perception, most urgent first ------------------
     # Timing: "NOW" must reach the player ~1.3 s before the turn (speech + reaction), i.e. ~25
@@ -180,6 +185,8 @@ class GuidancePolicy:
         else:
             self._wrong_since = None
         c32, c16 = getattr(p, f"turn_class_{self.now_horizon}"), p.turn_class_16
+        straight = c32 == STRAIGHT and c16 == STRAIGHT
+        self._straight_since = (p.t if self._straight_since is None else self._straight_since) if straight else None
         # No "near the edge" nudge: the oracle's road margin is a distance between tile centres,
         # >= 1 on road, so a "< 1 tile from the edge" rule never fired for it (only for a model's
         # continuous margin). Making it fire (1.25 / 1.5) cost 0.05 laps in the closed loop (Dec 9).
@@ -205,7 +212,8 @@ class GuidancePolicy:
                      and p.warning_p > 0.5)
                 out.append(("SHARP_" if sharp else "") + ("RIGHT" if direction > 0 else "LEFT") + "_NOW")
         elif self._now_dir and c16 == STRAIGHT:
-            out.append("STRAIGHT")
+            if p.t - self._straight_since >= self.straight_hold - 1e-9:   # nothing else until then
+                out.append("STRAIGHT")
         elif p.warning_p > 0.5:
             direction = p.next_turn_dir or (0 if c16 == STRAIGHT else (+1 if c16 in (RIGHT, SHARP_RIGHT) else -1))
             if direction:
@@ -214,6 +222,17 @@ class GuidancePolicy:
                 if sharp or not self.fewer_cues:
                     out.append(("SHARP_" if sharp else "") + ("RIGHT" if direction > 0 else "LEFT") + "_SOON")
         return sorted(out, key=lambda n: TOKENS[n].priority)
+
+    def _as_tone(self, tok, t):
+        """With tones, steering tokens are tones, except (``speak_unannounced``) a turn-now cue
+        whose turn got no spoken warning: it is spoken, so every turn is said at least once (e.g.
+        a right turn right after a left one, too close for a SOON: only a beep before Dec 13)."""
+        if not (self.tones and is_tone(tok.name)):
+            return False
+        if self.speak_unannounced and _family(tok.name) == "NOW":
+            soon_dir, soon_t = self._soon_said_for
+            return soon_dir == tok.direction and t - soon_t < SOON_MEMORY
+        return True
 
     def _allowed(self, name, t):
         tok = TOKENS[name]
@@ -239,7 +258,7 @@ class GuidancePolicy:
             if self._streak[name] < PERSIST or not self._allowed(name, p.t):
                 continue
             tok = TOKENS[name]
-            if self.tones and is_tone(name):
+            if self._as_tone(tok, p.t):
                 if busy and tok.priority > self.speaking.token.priority:
                     continue                              # never over a more urgent spoken message
                 if self.toning is None or p.t >= self.toning.end + TONE_GAP \
@@ -256,7 +275,7 @@ class GuidancePolicy:
         return None
 
     def _say(self, tok, t):
-        if self.tones and is_tone(tok.name):
+        if self._as_tone(tok, t):
             msg = Message(tok, t, TONE_SPEC[tok.name][3], "tone")
             self.toning = msg
         else:

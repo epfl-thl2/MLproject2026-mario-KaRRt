@@ -144,3 +144,22 @@ Test tracks are refused unless `--final`. Metrics: progress along the line (laps
 
 **Caveats.** The driver model treats a tone exactly like the corresponding word; real players may confuse or miss tones, or need training. Reaction times are assumptions. 3 seeds per track is small. This is a test of the guidance *logic* with faster cues, not evidence about blind players.
 
+
+## 9. Turn cues: no early "Straight", spoken unannounced turns (Dec 13)
+
+**Problem** (live test with Mario's voice and tones, Mario Circuit 1): the voice never said "right", and speech and tones felt out of sync. A replay showed why. The track's only real right turn (92°) follows a left turn and a 23° kink, so the road ahead is never straight for 32 tiles before it: no `SOON` warning fires, and the turn is announced only by its `NOW` cue, a tone with `--tones`. And "Straight" came 0.3 s before that right turn, as soon as the left turn ended.
+
+**Change** (`smk/guidance.py`):
+- `STRAIGHT` only once the road has been straight at 16 and 32 tiles for `STRAIGHT_HOLD` = 0.5 s (`straight_hold=0` gives the old rule).
+- With tones, a `NOW` cue whose turn got no spoken warning is spoken instead of a tone (`speak_unannounced`), so every turn is said at least once. With `--tones` the live loop now also loads the `*_NOW` voice clips.
+
+**Closed loop** (11 train / val tracks, 90 s; oracle seeds 0–2, `m2-final` with its calibration seeds 3–5; paired with the same runs under the old rules):
+
+| Guidance | Old rules | New rules | Paired change | Tracks better |
+|---|---|---|---|---|
+| oracle, speech | 0.80 | 0.75 | −0.05 ± 0.05 | 4 / 11 |
+| oracle, tones | 0.88 | 0.83 | −0.05 ± 0.04 | 5 / 11 |
+| `m2-final`, speech | 0.52 | 0.54 | +0.02 ± 0.04 | 6 / 11 |
+| `m2-final`, tones | 0.49 | **0.62** | **+0.14 ± 0.07** | 8 / 11 |
+
+The model's turn classes flicker, so under the old rule it said "Straight" 7.7 times a minute with tones, often between two parts of one turn; with the hold, 3.0. With the oracle's exact classes the hold only makes the driver keep turning a little longer (−0.05, within noise). Kept because the model-guided copilot is the system we evaluate and demo. Spoken messages with tones go from 12–16 to 14–24 per minute. Both changes were measured together, once, not tuned.
