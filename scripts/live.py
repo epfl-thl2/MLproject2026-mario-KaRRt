@@ -10,7 +10,9 @@ Uses the recorder's driving controls (X to accelerate, arrows to steer, Esc to q
 (an iPhone as a webcam: Continuity Camera, on a stand, in landscape, facing the monitor).
 ``--camera list`` lists the cameras. At the start the window shows the game, then a still of the
 camera: click the 4 corners of the game screen (top-left, top-right, bottom-right, bottom-left;
-Backspace undoes a click). The corners are printed so ``--camera-corners`` can skip the clicks
+Backspace undoes a click; Space shows the game again and takes a new still, if the still came
+before the camera showed the game). The still is taken once the camera picture has settled
+(SETTLE_*). The corners are printed so ``--camera-corners`` can skip the clicks
 next time. A live check follows (Enter starts, R clicks the corners again). Then do not move
 the phone or the window. Race events (GO, laps, finish), the kart's speed and "wrong way" (with
 the way back to the track, for --coach) still come from the game itself; every turn and steering
