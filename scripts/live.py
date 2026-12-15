@@ -11,13 +11,18 @@ Uses the recorder's driving controls (X to accelerate, arrows to steer, Esc to q
 ``--camera list`` lists the cameras. At the start the window shows the game, then a still of the
 camera: click the 4 corners of the game screen (top-left, top-right, bottom-right, bottom-left;
 Backspace undoes a click). The corners are printed so ``--camera-corners`` can skip the clicks
-next time. Then do not move the phone or the window. Race events (GO, laps, finish) still come
-from the game itself; every turn, wrong-way and steering cue comes from the camera. A video file
-can stand in for the camera (played in real time). Needs --checkpoint (the oracle reads RAM, not
-pixels).
+next time. A live check follows (Enter starts, R clicks the corners again). Then do not move
+the phone or the window. Race events (GO, laps, finish), the kart's speed and "wrong way" (with
+the way back to the track, for --coach) still come from the game itself; every turn and steering
+cue comes from the camera. The speed says when the kart is stuck (no turn cues then) and when
+to say "turn now": about NOW_LEAD s before the turn at any speed, instead of at 32 tiles (several
+seconds early when driving slowly). A video file can stand in for the camera (played in real
+time). Needs --checkpoint (the turns come from the model).
 """
 import argparse
-from collections import defaultdict
+import json
+from dataclasses import replace
+from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
@@ -28,7 +33,7 @@ from time import perf_counter, sleep
 import numpy as np
 import pygame
 
-from smk.camera import ScreenWarp, check_corners
+from smk.camera import MATCH_OK, ScreenWarp, check_corners, screen_match
 from smk.controls import KEYMAP, SCALE
 from smk.dataset import DEFAULT_STRIDE
 from smk.env import GAME_MODE_RACE, action, list_states, make_env, physics_map
@@ -36,8 +41,16 @@ from smk.guidance import MIN_GAP, GuidancePolicy, Message, TONE_SPEC, speech_dur
 from smk.oracle import OracleLabeler
 from smk.reference import Reference
 from smk.speech import AUDIO_RATE, FINISH, GO, LAP_CUES, load_speech, speech_command
+from smk.track import POS_PER_TILE
 
 FPS = 60
+# Camera mode reads the kart's speed from the game (the frames do not give it: their change vs
+# speed correlates at 0.05 on the first phone clip). Used to tell moving from stuck, and to fire
+# "turn now" about NOW_LEAD s before the turn at any speed, not at a fixed 32 tiles, which is
+# ~1.5 s at racing speed but several seconds when a blind player drives slowly.
+SPEED_WINDOW = 15            # frames averaged, as the labels' speed (smk.labels.SPEED_SMOOTH)
+MOVING_SPEED = 2.0           # tiles/s, as the oracle's ``moving``
+NOW_LEAD = 1.3               # s: speech + reaction (smk.guidance: NOW from 32 tiles at full speed)
 START_PHASE_OFFSET = 0x3A
 COUNTDOWN_PHASE, GO_PHASE = 4, 6
 FIRST_LAP = 128
@@ -84,6 +97,35 @@ def load_predictor(path):
 CORNER_NAMES = ("top-left", "top-right", "bottom-right", "bottom-left")
 
 
+class KartSpeed:
+    """The kart's speed along the ground (tiles/s) from the game's position, averaged over the
+    last SPEED_WINDOW frames like the labels' ``speed``; a respawn jump counts as 0."""
+
+    def __init__(self):
+        self.steps = deque(maxlen=SPEED_WINDOW)
+        self.xy = None
+
+    def update(self, info) -> float:
+        xy = np.array([info["kart_x"], info["kart_y"]], float) / POS_PER_TILE
+        if self.xy is not None:
+            step = float(np.hypot(*(xy - self.xy)))
+            self.steps.append(step if step <= 2 else 0.0)
+        self.xy = xy
+        return self.speed
+
+    @property
+    def speed(self) -> float:
+        return float(np.mean(self.steps)) * FPS if self.steps else 0.0
+
+
+def now_horizon(speed: float) -> int:
+    """Horizon (tiles) whose turn class triggers "turn now": 16 tiles when the kart covers no more
+    than that in NOW_LEAD s, else 32 (racing speed, as in the evaluated policy). Not 8: on the first
+    phone clip the 8-tile head noticed 75 % of turns and put 13 % on the wrong side (16 tiles: 81 %,
+    7 %; 32 tiles: 87 %, 6 %), and caught 25 % of sharp lefts (91 % on clean frames)."""
+    return 16 if speed * NOW_LEAD <= 16 else 32
+
+
 def parse_size(text):
     try:
         w, h = (int(v) for v in text.lower().split("x"))
@@ -101,7 +143,8 @@ def parse_corners(values):
 
 def pick_corners(screen, frame):
     """Show a camera still in the window; return the 4 clicked corners of the game screen, in
-    camera pixels (Backspace undoes a click, Esc or closing the window cancels)."""
+    camera pixels (Backspace undoes a click, Esc or closing the window cancels), or None when Space
+    asks for a new picture."""
     win_w, win_h = screen.get_size()
     h, w = frame.shape[:2]
     scale = min(win_w / w, win_h / h)
@@ -116,7 +159,7 @@ def pick_corners(screen, frame):
             except ValueError:
                 points, note = [], "not in order, start again: "
         pygame.display.set_caption(f"{note}click the {CORNER_NAMES[len(points)]} corner of the game screen "
-                                   "(Backspace: undo, Esc: quit)")
+                                   "(Backspace: undo, Space: new picture, Esc: quit)")
         screen.fill((0, 0, 0))
         screen.blit(image, off)
         for point in points:
@@ -127,6 +170,8 @@ def pick_corners(screen, frame):
         event = pygame.event.wait()
         if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
             raise ValueError("corner selection cancelled")
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE:
+            return None
         if event.type == pygame.KEYDOWN and event.key == pygame.K_BACKSPACE and points:
             points.pop()
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -136,35 +181,157 @@ def pick_corners(screen, frame):
                 note = ""
 
 
+SETTLE_MIN, SETTLE_MAX = 1.5, 8.0   # s: the game is shown at least / at most this long before the corner picture
+SETTLE_STEADY = 1.0                 # s: ... and until the camera image has not changed for this long
+SETTLE_DIFF = 3.0                   # mean |change| (0-255) of a 1/16 grayscale thumbnail that counts as no change
+
+
+def thumbnail(frame):
+    """Grayscale mean of 16 x 16 blocks: camera noise averages out, a change of scene does not."""
+    h, w = (np.array(frame.shape[:2]) // 16) * 16
+    g = frame[:h, :w].astype(np.float32).mean(axis=2)
+    return g.reshape(h // 16, 16, w // 16, 16).mean(axis=(1, 3))
+
+
+def show_game(screen, obs, stream, min_wait=SETTLE_MIN, max_wait=SETTLE_MAX, steady=SETTLE_STEADY):
+    """Show the game in the whole window until the camera films it: at least ``min_wait`` s, then
+    until the camera image is steady for ``steady`` s (the camera's latency, and its exposure and
+    focus adjusting to the game; slower at 1920x1080), at most ``max_wait`` s. Returns the newest
+    camera frame, taken after the game was shown."""
+    surf = pygame.surfarray.make_surface(obs.swapaxes(0, 1))
+    screen.blit(pygame.transform.scale(surf, screen.get_size()), (0, 0))
+    pygame.display.set_caption("Showing the game to the camera, waiting for its picture to settle...")
+    pygame.display.flip()
+    shown = perf_counter()
+    previous, steady_since = None, None
+    while True:
+        pygame.event.pump()
+        frame, age = stream.read()
+        now = perf_counter()
+        if now - age > shown:                             # a frame filmed after the game was shown
+            small = thumbnail(frame)
+            if previous is not None and np.abs(small - previous).mean() < SETTLE_DIFF:
+                steady_since = now if steady_since is None else steady_since
+            else:
+                steady_since = None
+            previous = small
+        waited = now - shown
+        if waited >= max_wait or (waited >= min_wait and steady_since is not None and now - steady_since >= steady):
+            return frame
+        sleep(0.1)
+
+
+def preview_camera(screen, stream, warp, obs):
+    """Live check of the registration before the race. The top half of the window keeps showing
+    the game (the part the camera must film, the model's input); the bottom half shows what the
+    model gets from the camera, live, with a border that turns green when it matches the game
+    (smk.camera.screen_match). Returns True on Enter (start), False on R (click the corners
+    again); Esc or closing the window cancels."""
+    win_w, win_h = screen.get_size()
+    half = win_h // 2
+    game = pygame.transform.scale(pygame.surfarray.make_surface(obs[:112].swapaxes(0, 1)), (win_w, half))
+    score = None
+    while True:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
+                raise ValueError("camera check cancelled")
+            if event.type == pygame.KEYDOWN and event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                print(f"camera check: match {score:.2f} (good above {MATCH_OK})", flush=True)
+                return True
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_r:
+                return False
+        seen = warp(stream.read()[0])
+        now = screen_match(obs, seen)
+        score = now if score is None else 0.8 * score + 0.2 * now        # steadier to read
+        ok = score >= MATCH_OK
+        screen.blit(game, (0, 0))
+        view = pygame.surfarray.make_surface(seen[:112].swapaxes(0, 1))
+        screen.blit(pygame.transform.scale(view, (win_w, win_h - half)), (0, half))
+        pygame.draw.rect(screen, (40, 200, 40) if ok else (230, 40, 40), (0, half, win_w, win_h - half), 4)
+        verdict = "looks right" if ok else "does NOT look like the game"
+        pygame.display.set_caption(f"Camera check: match {score:.2f}, {verdict} | bottom: what the model sees | "
+                                   "Enter: start, R: click the corners again, Esc: quit")
+        pygame.display.flip()
+        sleep(1 / 30)
+
+
 def open_camera(args, screen, obs):
-    """Start the camera, show the game for a moment so the camera films it, and register the game
-    screen in the camera image. Returns (stream, ScreenWarp)."""
+    """Start the camera, show the game for a moment so the camera films it, register the game
+    screen in the camera image, then check the registration live (unless --no-camera-preview).
+    Returns (stream, ScreenWarp)."""
     from smk.webcam import CameraStream
 
     stream = CameraStream(args.camera, args.camera_size)
     try:
         frame, _ = stream.read()                         # waits for the camera
-        if args.camera_corners:
-            corners = parse_corners(args.camera_corners)
-        else:
-            surf = pygame.surfarray.make_surface(obs.swapaxes(0, 1))
-            screen.blit(pygame.transform.scale(surf, screen.get_size()), (0, 0))
-            pygame.display.set_caption("Showing the game to the camera...")
-            pygame.display.flip()
-            shown = perf_counter()
-            while perf_counter() - shown < 1.5:             # the camera's latency, plus a margin
-                pygame.event.pump()
-                sleep(0.02)
-            frame, _ = stream.read()
-            corners = pick_corners(screen, frame)
-        print("camera corners: --camera-corners " + " ".join(f"{x:.0f},{y:.0f}" for x, y in corners), flush=True)
-        width = np.linalg.norm(corners[1] - corners[0])
-        warp = ScreenWarp(corners, frame.shape, supersample=int(np.clip(round(width / 256), 1, 4)))
-        print(f"camera: game screen {width:.0f} px wide in a {frame.shape[1]}x{frame.shape[0]} image", flush=True)
-        return stream, warp
+        corners = parse_corners(args.camera_corners) if args.camera_corners else None
+        while True:
+            while corners is None:                       # Space in the picker: show the game, new picture
+                frame = show_game(screen, obs, stream)
+                corners = pick_corners(screen, frame)
+            print("camera corners: --camera-corners " + " ".join(f"{x:.0f},{y:.0f}" for x, y in corners), flush=True)
+            width = np.linalg.norm(corners[1] - corners[0])
+            warp = ScreenWarp(corners, frame.shape, supersample=int(np.clip(round(width / 256), 1, 4)))
+            print(f"camera: game screen {width:.0f} px wide in a {frame.shape[1]}x{frame.shape[0]} image", flush=True)
+            if args.no_camera_preview or preview_camera(screen, stream, warp, obs):
+                return stream, warp
+            corners = None
     except BaseException:
         stream.close()
         raise
+
+
+def save_camera_debug(path, steps, note=""):
+    """Save what the model saw: one row per recent model step, the emulator frame on the left and
+    the registered camera frame on the right (top halves, the model's input)."""
+    rows = [np.concatenate([emu[:112], np.full((112, 4, 3), 255, np.uint8), cam[:112]], axis=1)
+            for emu, cam in steps]
+    image = np.concatenate(rows, axis=0)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pygame.image.save(pygame.surfarray.make_surface(image.swapaxes(0, 1)), str(path))
+    print(f"camera debug: {path} {note}", flush=True)
+
+
+class SessionLog:
+    """--camera-debug: every model step of the race (game and camera frames, top halves; what the
+    model perceived; the game's true labels from the RAM oracle) and every message, saved as
+    session.npz for scripts/analyze_live.py."""
+    PERCEPTION = ("turn_class_8", "turn_class_16", "turn_class_32", "warning_p", "wrong_way_p",
+                  "road_margin", "steer_angle", "moving")
+    TRUTH = ("turn_class_8", "turn_class_16", "turn_class_32", "wrong_way", "heading_error", "steer_to_line_8",
+             "road_margin", "speed", "next_turn_dist", "next_turn_dir", "next_turn_angle", "in_turn", "time_to_turn",
+             "turn_warning", "s")
+
+    def __init__(self, state, checkpoint, corners):
+        self.meta = {"state": state, "checkpoint": str(checkpoint),
+                     "corners": None if corners is None else np.asarray(corners).tolist()}
+        self.rows = defaultdict(list)
+
+    def step(self, t, frame, game, seen, perception, truth, now_horizon):
+        r = self.rows
+        r["t"].append(t)
+        r["frame"].append(frame)
+        r["game"].append(game[:112].copy())
+        r["camera"].append(seen[:112].copy())
+        r["now_horizon"].append(now_horizon)
+        for name in self.PERCEPTION:
+            value = getattr(perception, name)
+            r["model_" + name].append(np.nan if value is None else value)
+        for name in self.TRUTH:
+            r["true_" + name].append(np.nan if truth is None else truth[name])
+
+    def save(self, path, messages):
+        if not self.rows:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        arrays = {k: np.asarray(v) for k, v in self.rows.items()}
+        np.savez_compressed(path, **arrays, meta=json.dumps(self.meta),
+                            msg_t=np.array([m.t for m in messages], float),
+                            msg_name=np.array([m.token.name for m in messages], str),
+                            msg_modality=np.array([m.modality for m in messages], str),
+                            msg_duration=np.array([m.duration for m in messages], float))
+        print(f"camera debug: {path} ({len(self.rows['t'])} model steps, {len(messages)} messages); "
+              f"analyze with scripts/analyze_live.py {path}", flush=True)
 
 
 def make_tone(pan, frequency, beeps, duration):
@@ -225,7 +392,18 @@ def run(args):
     speech_process = None
     time_worker = None
     demo_dir = demo_stream = None
-    camera = warp = None
+    camera = warp = policy = None
+    debug_steps = deque(maxlen=4)                 # (emulator frame, camera frame) at the last model steps
+    debug_log = []                                # (t, wrong_way_p) at every model step
+    # camera mode: the game's labels (RAM oracle on the track's reference line) give "wrong way" and the
+    # way back to the track; the camera frames give the turns. --camera-debug logs them as true labels.
+    session = truth = truth_ref = None
+    if args.camera:
+        try:
+            truth_ref = Reference.load(args.state.removesuffix(".TimeTrial"))
+        except FileNotFoundError:
+            print(f"camera: no reference line for {args.state}: wrong way from the model, no turn-back guidance",
+                  flush=True)
     try:
         sounds, tones = {}, {}
         if not args.mute:
@@ -249,9 +427,14 @@ def run(args):
         obs, _ = env.reset()
         if args.camera:
             camera, warp = open_camera(args, screen, obs)
+            kart_speed = KartSpeed()
+            if args.camera_debug:
+                save_camera_debug(args.camera_debug / "registration.png", [(obs, warp(camera.read()[0]))])
+                session = SessionLog(args.state, args.checkpoint, warp.corners)
             pygame.display.set_caption(f"SMK voice copilot | {args.state} | camera")
         oracle = None
-        policy = GuidancePolicy(tones=args.tones, enable_fun=False, fewer_cues=args.fewer_cues)
+        policy = GuidancePolicy(tones=args.tones, enable_fun=False, fewer_cues=args.fewer_cues,
+                                coach=args.coach)
         previous_phase = None
         go_frame = None
         finish_frame = None
@@ -271,6 +454,8 @@ def run(args):
                 keys = pygame.key.get_pressed()
                 pressed = [name for key, name in KEYMAP.items() if keys[key]]
                 obs, _, _, _, info = env.step(action(env, *pressed))
+                if camera:
+                    speed = kart_speed.update(info)
                 timings["emulator"].append(perf_counter() - begin)
 
                 message = None
@@ -284,11 +469,11 @@ def run(args):
                     finish_frame = None
                     completed_laps = 0
                     pending_lap = None
-                    oracle = None
+                    oracle = truth = None
                     if predictor:
                         predictor.reset()
                     policy = GuidancePolicy(tones=args.tones, enable_fun=False,
-                                            fewer_cues=args.fewer_cues, log=policy.log)
+                                            fewer_cues=args.fewer_cues, coach=args.coach, log=policy.log)
                     message = Message(GO, t, speech_duration(GO))
                 if info["game_mode"] == GAME_MODE_RACE and finish_frame is None:
                     lap = info["lap_raw"] - FIRST_LAP
@@ -312,6 +497,10 @@ def run(args):
                             oracle = OracleLabeler(ref, physics_map(env))
                         labels = oracle.update(info)
                         timings["oracle update"].append(perf_counter() - begin)
+                    if truth_ref is not None:
+                        if truth is None:
+                            truth = OracleLabeler(truth_ref, physics_map(env))
+                        true_labels = truth.update(info)
                     if frames % DEFAULT_STRIDE == 0:
                         begin = perf_counter()
                         t = begin - started
@@ -323,13 +512,29 @@ def run(args):
                         else:
                             seen = obs
                         model_start = perf_counter()
-                        perception = predictor.perception(seen, t) if predictor else oracle.perception(labels, t)
+                        if camera:                       # speed from the game (KartSpeed)
+                            policy.now_horizon = now_horizon(speed)
+                            perception = predictor.perception(seen, t, moving=speed > MOVING_SPEED)
+                            guided = perception if truth is None else replace(   # wrong way from the game
+                                perception, wrong_way_p=float(true_labels["wrong_way"]),
+                                track_heading=-float(true_labels["heading_error"]))
+                        else:
+                            perception = predictor.perception(seen, t) if predictor else oracle.perception(labels, t)
+                            guided = perception
                         predicted = perf_counter()
-                        message = policy.step(perception)
+                        message = policy.step(guided)
                         issued = perf_counter()
                         timings["model" if predictor else "oracle adapter"].append(predicted - model_start)
                         timings["guidance"].append(issued - predicted)
-                        if (message is None and pending_lap and perception.wrong_way_p <= 0.5 and
+                        if camera and args.camera_debug:
+                            debug_steps.append((obs, seen))
+                            session.step(t, frames, obs, seen, perception, true_labels if truth else None,
+                                         policy.now_horizon)
+                            debug_log.append((t, perception.wrong_way_p))
+                            if message and message.token.name == "WRONG_WAY":
+                                save_camera_debug(args.camera_debug / f"wrong_way_{t:06.1f}s.png", list(debug_steps),
+                                                  f"(wrong-way p {perception.wrong_way_p:.2f}, 0.5 = model's 0.9)")
+                        if (message is None and pending_lap and guided.wrong_way_p <= 0.5 and
                                 (policy.speaking is None or t >= policy.speaking.end + MIN_GAP)):
                             message = Message(pending_lap, t, speech_duration(pending_lap))
                             policy.speaking = message
@@ -428,6 +633,11 @@ def run(args):
             speech_process.wait()
         if camera:
             camera.close()
+        if session is not None and policy is not None:
+            session.save(args.camera_debug / "session.npz", policy.log)
+        if debug_log:
+            np.savetxt(args.camera_debug / "wrong_way.csv", np.array(debug_log), fmt="%.3f", delimiter=",",
+                       header="t,wrong_way_p (calibrated: 0.5 = model 0.9)", comments="")
         env.close()
         pygame.quit()
 
@@ -445,6 +655,10 @@ def main():
     parser.add_argument("--tones", action="store_true", help="use stereo tones for immediate steering cues")
     parser.add_argument("--fewer-cues", action="store_true",
                         help="skip gentle advance warnings and nudges toward the next turn (not the evaluated policy)")
+    parser.add_argument("--coach", action="store_true",
+                        help="for a person playing blind: say when to stop turning (\"Enough left/right\"), "
+                             "\"Good, straight\" after a quiet stretch on the line, one kind of message at a "
+                             "time and no turn cues while going the wrong way (needs a steering head)")
     parser.add_argument("--mute", action="store_true", help="run guidance without opening an audio device")
     parser.add_argument("--max-seconds", type=float, help="automatically exit after this many seconds")
     parser.add_argument("--camera", metavar="CAMERA",
@@ -455,7 +669,14 @@ def main():
                              "bottom-left), as printed by an earlier run; clicked if omitted")
     parser.add_argument("--camera-size", type=parse_size, default=(1280, 720), metavar="WxH",
                         help="camera resolution (the iPhone offers 640x480, 1280x720, 1920x1080, 1920x1440)")
+    parser.add_argument("--no-camera-preview", action="store_true",
+                        help="start the race right after the corners, without the live camera check")
+    parser.add_argument("--camera-debug", type=Path, metavar="DIR",
+                        help="save what the model sees from the camera: registration.png, one image per "
+                             "wrong-way warning (last 4 model inputs, emulator | camera) and wrong_way.csv")
     args = parser.parse_args()
+    if args.camera_debug and not args.camera:
+        parser.error("--camera-debug needs --camera")
     if args.camera == "list":
         from smk.webcam import list_cameras
         print("\n".join(f"[{i}] {name}" for i, name in enumerate(list_cameras())))

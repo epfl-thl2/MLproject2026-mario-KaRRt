@@ -141,6 +141,19 @@ def normalize(desc: np.ndarray) -> np.ndarray:
     return d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
 
 
+MATCH_OK = 0.6                                # screen_match at or above which the registration looks right
+
+
+def screen_match(game: np.ndarray, seen: np.ndarray, rows: int = 112) -> float:
+    """How much the registered camera frame ``seen`` looks like the game frame ``game`` (both
+    224 x 256 RGB): the correlation of their grayscale thumbnails over the top ``rows`` (the
+    model's input). Near 1 for a good registration, near 0 when the camera sees something else."""
+    a, b = (descriptors(np.asarray(x)[:rows])[0] for x in (game, seen))
+    a, b = a - a.mean(), b - b.mean()
+    norm = float(np.linalg.norm(a) * np.linalg.norm(b))
+    return float(a @ b / norm) if norm > 0 else 0.0
+
+
 @dataclass
 class Alignment:
     """Piecewise-linear map from phone time (s) to emulator frame, through ``knots`` (window centres

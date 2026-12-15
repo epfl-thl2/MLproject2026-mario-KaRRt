@@ -3,7 +3,8 @@ import numpy as np
 import pytest
 
 from smk.camera import (EMU_FPS, SCREEN_H, SCREEN_W, Alignment, ScreenWarp, align, apply_homography,
-                        check_corners, descriptors, homography, match_frames, normalize, screen_corners)
+                        check_corners, descriptors, homography, match_frames, normalize, screen_corners,
+                        screen_match)
 
 CORNERS = np.array([[110.0, 60.0], [650.0, 80.0], [640.0, 540.0], [100.0, 520.0]])
 
@@ -94,3 +95,13 @@ def test_descriptors_and_normalize_ignore_exposure():
     assert d.shape == (3, 28 * 32) and descriptors(screens[0]).shape == (1, 28 * 32)
     brighter = d * 1.3 + 10
     assert np.allclose(normalize(d) @ normalize(brighter).T, normalize(d) @ normalize(d).T, atol=1e-4)
+
+
+def test_screen_match_accepts_the_game_through_exposure_and_rejects_something_else():
+    rng = np.random.default_rng(0)
+    game = rng.integers(0, 256, (SCREEN_H, SCREEN_W, 3), dtype=np.uint8).repeat(8, 0)[:SCREEN_H]
+    filmed = np.clip(game * 0.6 + 30 + rng.normal(0, 10, game.shape), 0, 255).astype(np.uint8)
+    other = rng.integers(0, 256, game.shape, dtype=np.uint8).repeat(8, 1)[:, :SCREEN_W]
+    assert screen_match(game, filmed) > 0.9
+    assert abs(screen_match(game, other)) < 0.3
+    assert screen_match(game, np.zeros_like(game)) == 0.0
