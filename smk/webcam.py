@@ -60,6 +60,7 @@ class CameraStream:
         self._frame: np.ndarray | None = None
         self._time = 0.0
         self.frames = 0                               # frames received
+        self._changed = perf_counter()                # when the picture last changed (a frozen feed repeats it)
         self._new = threading.Event()
         self._thread = threading.Thread(target=self._reader, daemon=True)
         self._thread.start()
@@ -72,9 +73,13 @@ class CameraStream:
             if len(buf) < n:
                 break
             frame = np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+            now = perf_counter()
+            same = self._frame is not None and np.array_equal(frame[::8, ::8], self._frame[::8, ::8])
             with self._lock:
-                self._frame, self._time = frame, perf_counter()
+                self._frame, self._time = frame, now
                 self.frames += 1
+                if not same:
+                    self._changed = now
             self._new.set()
         self._new.set()                               # wake a waiting read() at the end of the stream
 
@@ -89,6 +94,12 @@ class CameraStream:
         if frame is None or not self._thread.is_alive() and perf_counter() - t > 1.0:
             raise RuntimeError("the camera stream ended: " + self.error())
         return frame, perf_counter() - t
+
+    @property
+    def frozen_for(self) -> float:
+        """Seconds the camera has been sending the very same picture. A live camera never does (sensor
+        noise); an iPhone feed that stalls repeats its last image (seen at 1920x1080, Dec 15)."""
+        return perf_counter() - self._changed if self.frames > 1 else 0.0
 
     def error(self) -> str:
         if self.proc.poll() is None:

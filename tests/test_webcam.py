@@ -32,3 +32,17 @@ def test_stream_returns_the_newest_frame_and_reports_the_end(tmp_path):
             for _ in range(30):                          # the last frame grows older than 1 s
                 cam.read()
                 __import__("time").sleep(0.1)
+
+
+def test_a_frozen_feed_is_detected(tmp_path):
+    from time import sleep
+
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("no ffmpeg")
+    still, live = tmp_path / "still.mp4", tmp_path / "live.mp4"
+    for path, source in ((still, "color=c=gray:s=64x48:r=30:d=3"), (live, "testsrc=s=64x48:r=30:d=3")):
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, "-pix_fmt", "yuv420p", str(path)],
+                       check=True)
+    with CameraStream(str(still), (64, 48)) as frozen, CameraStream(str(live), (64, 48)) as moving:
+        sleep(1.5)
+        assert frozen.frozen_for > 1.0 and moving.frozen_for < 0.2

@@ -122,6 +122,7 @@ CALM_GAP = 1.0            # seconds between two messages of different kinds (wro
                           # turn cue after a beep or after a message the same way: beeps held back "Left!" until
                           # the kart was in the turn (live runs, Dec 15)
 CALM_CONTRADICTION = 1.5  # no opposite-direction turn message within this time
+VETO_ANGLE = 0.44         # rad (25 deg): see GuidancePolicy._contradicted
 ON_TRACK_ANGLE = 0.5      # rad (30 deg): turning back, facing the track within this -> "Stop! Back on track"
 KEEP_TURNING_EVERY = 1.2  # s: while turning back, a beep (BACK_LEFT / BACK_RIGHT) to the turning side
 SWITCH_SIDE = 2.09        # rad (120 deg): turning back, once the other side needs less than this -> switch
@@ -241,7 +242,7 @@ class GuidancePolicy:
             pass
         elif c32 != STRAIGHT:
             direction = +1 if c32 in (RIGHT, SHARP_RIGHT) else -1
-            if direction != self._now_dir:
+            if direction != self._now_dir and not self._contradicted(p, direction):
                 sharp = c32 in (SHARP_LEFT, SHARP_RIGHT) or c16 in (SHARP_LEFT, SHARP_RIGHT) or \
                     (p.next_turn_dir == direction and abs(p.next_turn_angle) >= SHARP_NEXT_TURN
                      and p.warning_p > 0.5)
@@ -261,6 +262,16 @@ class GuidancePolicy:
                 out[out.index("STRAIGHT")] = "GOOD"      # the turn is over and the kart is on the line
             out += self._coach_candidates(p, straight, angle)
         return sorted(out, key=lambda n: TOKENS[n].priority)
+
+    def _contradicted(self, p: Perception, direction: int) -> bool:
+        """Coach mode: a turn cue the model contradicts itself on: its 8-tile class names that side,
+        but its bearing to the line 8 tiles ahead points the other way by more than VETO_ANGLE. A turn
+        within 8 tiles puts the line 8 tiles ahead on its side, so one of the two heads is wrong; in the
+        live runs (Dec 15) it was the class: "Right!" twice on left turns."""
+        c8 = p.turn_class_8
+        side8 = 0 if c8 == STRAIGHT else (1 if c8 in (RIGHT, SHARP_RIGHT) else -1)
+        return (self.coach and p.steer_angle is not None and side8 == direction
+                and p.steer_angle * direction < -VETO_ANGLE)
 
     def _coach_candidates(self, p: Perception, straight: bool, angle: float):
         """"Enough left/right" once the kart points back at the line after a turn it had to steer

@@ -266,3 +266,14 @@ def test_coach_turn_back_switches_side_when_the_player_goes_the_long_way():
 def test_wrong_way_without_heading_is_unchanged():
     frames = [frame(wrong=1.0)] * 30
     assert run_policy(frames, coach=True) == run_policy(frames) == ["WRONG_WAY"]
+
+
+def test_coach_skips_a_turn_cue_the_model_contradicts():
+    # live run, Dec 15: "Right!" on a left turn; the 8-tile class said right, the bearing to the line
+    # 8 tiles ahead said 40-80 deg left
+    contradicted = [frame(c8=RIGHT, c16=RIGHT, c32=RIGHT, steer_angle=-0.7, steer_side=-1)] * 20
+    assert "RIGHT_NOW" not in run_policy(contradicted, tones=True, coach=True)
+    assert "RIGHT_NOW" in run_policy(contradicted, tones=True)
+    # the turn further ahead (8-tile class straight): the bearing only says where the kart is now
+    ahead = [frame(c32=RIGHT, steer_angle=-0.7, steer_side=-1)] * 20
+    assert "RIGHT_NOW" in run_policy(ahead, tones=True, coach=True)

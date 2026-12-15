@@ -146,7 +146,7 @@ def parse_corners(values):
 def pick_corners(screen, frame):
     """Show a camera still in the window; return the 4 clicked corners of the game screen, in
     camera pixels (Backspace undoes a click, Esc or closing the window cancels), or None when Space
-    asks for a new picture."""
+    (or Backspace with no click to undo) asks for a new picture."""
     win_w, win_h = screen.get_size()
     h, w = frame.shape[:2]
     scale = min(win_w / w, win_h / h)
@@ -172,8 +172,9 @@ def pick_corners(screen, frame):
         event = pygame.event.wait()
         if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
             raise ValueError("corner selection cancelled")
-        if event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE:
-            return None
+        if event.type == pygame.KEYDOWN and (event.key == pygame.K_SPACE
+                                             or event.key == pygame.K_BACKSPACE and not points):
+            return None                                  # a new picture
         if event.type == pygame.KEYDOWN and event.key == pygame.K_BACKSPACE and points:
             points.pop()
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -186,6 +187,13 @@ def pick_corners(screen, frame):
 SETTLE_MIN, SETTLE_MAX = 1.5, 8.0   # s: the game is shown at least / at most this long before the corner picture
 SETTLE_STEADY = 1.0                 # s: ... and until the camera image has not changed for this long
 SETTLE_DIFF = 3.0                   # mean |change| (0-255) of a 1/16 grayscale thumbnail that counts as no change
+SETTLE_DARK = 12.0                  # mean brightness (0-255) below which the camera is not showing anything yet
+                                    # (the iPhone sends black frames while it starts, longer at 1920x1080)
+SETTLE_DARK_MAX = 20.0              # s: a camera still black after this long is an error
+FROZEN_MAX = 3.0                    # s: a camera repeating the very same picture this long is frozen
+FROZEN_HINT = ("the camera keeps sending the very same picture (the iPhone feed is frozen). Try "
+               "--camera-size 1280x720, and check the iPhone is unlocked, on its stand, and not showing "
+               "'paused' on its screen")
 
 
 def thumbnail(frame):
@@ -198,27 +206,41 @@ def thumbnail(frame):
 def show_game(screen, obs, stream, min_wait=SETTLE_MIN, max_wait=SETTLE_MAX, steady=SETTLE_STEADY):
     """Show the game in the whole window until the camera films it: at least ``min_wait`` s, then
     until the camera image is steady for ``steady`` s (the camera's latency, and its exposure and
-    focus adjusting to the game; slower at 1920x1080), at most ``max_wait`` s. Returns the newest
-    camera frame, taken after the game was shown."""
+    focus adjusting to the game; slower at 1920x1080), at most ``max_wait`` s. A black picture (the
+    camera still starting) never counts as steady: waits up to SETTLE_DARK_MAX s for a picture, then
+    raises. Returns the newest camera frame, taken after the game was shown."""
     surf = pygame.surfarray.make_surface(obs.swapaxes(0, 1))
     screen.blit(pygame.transform.scale(surf, screen.get_size()), (0, 0))
     pygame.display.set_caption("Showing the game to the camera, waiting for its picture to settle...")
     pygame.display.flip()
     shown = perf_counter()
-    previous, steady_since = None, None
+    previous, steady_since, dark = None, None, True
     while True:
         pygame.event.pump()
         frame, age = stream.read()
         now = perf_counter()
+        if getattr(stream, "frozen_for", 0.0) > FROZEN_MAX and now - shown > FROZEN_MAX:
+            raise RuntimeError(FROZEN_HINT)
         if now - age > shown:                             # a frame filmed after the game was shown
             small = thumbnail(frame)
-            if previous is not None and np.abs(small - previous).mean() < SETTLE_DIFF:
+            dark = small.mean() < SETTLE_DARK
+            if dark:
+                steady_since = None
+                if now - shown >= SETTLE_DARK_MAX:
+                    raise RuntimeError(f"the camera picture is still black after {SETTLE_DARK_MAX:.0f} s: is the "
+                                       "phone's camera covered or facing away? With --camera-size 1920x1080, try "
+                                       "1280x720")
+            elif previous is not None and np.abs(small - previous).mean() < SETTLE_DIFF:
                 steady_since = now if steady_since is None else steady_since
             else:
                 steady_since = None
             previous = small
         waited = now - shown
-        if waited >= max_wait or (waited >= min_wait and steady_since is not None and now - steady_since >= steady):
+        if dark:
+            if waited >= 3.0:
+                pygame.display.set_caption(f"Waiting for the camera to show a picture... ({waited:.0f} s)")
+        elif waited >= max_wait or (waited >= min_wait and steady_since is not None
+                                    and now - steady_since >= steady):
             return frame
         sleep(0.1)
 
@@ -268,8 +290,17 @@ def open_camera(args, screen, obs):
         frame, _ = stream.read()                         # waits for the camera
         corners = parse_corners(args.camera_corners) if args.camera_corners else None
         while True:
+            stills = 0
             while corners is None:                       # Space in the picker: show the game, new picture
                 frame = show_game(screen, obs, stream)
+                stills += 1
+                print(f"camera picture {stills}: {frame.shape[1]}x{frame.shape[0]}, mean brightness "
+                      f"{frame.mean():.0f} / 255 (max {frame.max()}), {stream.frames} frames received", flush=True)
+                if args.camera_debug:
+                    path = args.camera_debug / f"corner_picture_{stills}.png"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    pygame.image.save(pygame.surfarray.make_surface(frame.swapaxes(0, 1)), str(path))
+                    print(f"camera debug: {path}", flush=True)
                 corners = pick_corners(screen, frame)
             print("camera corners: --camera-corners " + " ".join(f"{x:.0f},{y:.0f}" for x, y in corners), flush=True)
             width = np.linalg.norm(corners[1] - corners[0])
@@ -395,6 +426,7 @@ def run(args):
     time_worker = None
     demo_dir = demo_stream = None
     camera = warp = policy = None
+    frozen_warned = False
     debug_steps = deque(maxlen=4)                 # (emulator frame, camera frame) at the last model steps
     debug_log = []                                # (t, wrong_way_p) at every model step
     # camera mode: the game's labels (RAM oracle on the track's reference line) give "wrong way" and the
@@ -508,6 +540,9 @@ def run(args):
                         t = begin - started
                         if camera:
                             seen, age = camera.read()
+                            if camera.frozen_for > FROZEN_MAX and not frozen_warned:
+                                print(f"camera warning at {t:.0f} s: {FROZEN_HINT}", flush=True)
+                                frozen_warned = True
                             seen = warp(seen)
                             timings["camera frame age"].append(age)
                             timings["camera read + warp"].append(perf_counter() - begin)

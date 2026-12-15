@@ -171,3 +171,39 @@ def test_space_in_the_corner_picker_asks_for_a_new_picture(monkeypatch):
         assert live.pick_corners(screen, np.zeros((720, 1280, 3), np.uint8)) is None
     finally:
         pygame.display.quit()
+
+
+def test_show_game_does_not_take_a_black_picture(monkeypatch):
+    pygame = live.pygame
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setattr(live, "SETTLE_DARK_MAX", 0.6)
+    pygame.display.init()
+    try:
+        screen = pygame.display.set_mode((256, 224))
+        obs = np.zeros((224, 256, 3), np.uint8)
+        game = np.full((96, 128, 3), 200, np.uint8)
+        starting = FakeCamera(lambda t: game if t > 0.4 else np.zeros_like(game))  # black while starting
+        frame = live.show_game(screen, obs, starting, min_wait=0.1, max_wait=0.2, steady=0.1)
+        assert frame.mean() == 200                          # not the black start, even past max_wait
+        black = FakeCamera(lambda t: np.zeros_like(game))
+        try:
+            live.show_game(screen, obs, black, min_wait=0.1, max_wait=0.2, steady=0.1)
+        except RuntimeError as err:
+            assert "black" in str(err)
+        else:
+            raise AssertionError("a camera that stays black must fail")
+    finally:
+        pygame.display.quit()
+
+
+def test_backspace_with_no_click_asks_for_a_new_picture(monkeypatch):
+    pygame = live.pygame
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    pygame.display.init()
+    try:
+        screen = pygame.display.set_mode((640, 480))
+        events = [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_BACKSPACE)]
+        monkeypatch.setattr(pygame.event, "wait", lambda: events.pop(0))
+        assert live.pick_corners(screen, np.zeros((720, 1280, 3), np.uint8)) is None
+    finally:
+        pygame.display.quit()
