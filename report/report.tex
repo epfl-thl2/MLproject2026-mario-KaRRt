@@ -198,7 +198,20 @@ going straight goes a long way. The model's guidance roughly doubles progress (0
 about two thirds of the gain the oracle obtains. Tones help both the oracle (+0.09) and the model
 (+0.06): a beep lasts 0.1\,s against about 1\,s for a spoken word, so the driver reacts earlier.
 The model's guidance also leaves the driver going the wrong way more often (30\,\% vs 18\,\% of
-the time with tones). \todo{per-track figure; where does the model lose most?}
+the time with tones).
+
+\textbf{Where the model loses.} Per track, the gap between model and perfect guidance (with
+tones) ranges from none (Choco Island~1, Donut Plains~2 and Ghost Valley~2, where the model does
+as well or slightly better) to half a lap (Mario Circuit~1 and Bowser Castle~1: 0.47 vs 0.99 and
+0.24 vs 0.75). Two differences explain most of it. First, the model announces turns late: it
+gives few spoken advance warnings (0.2--4 per minute, against 3--5 for the oracle; under 0.5
+on the Bowser Castle and Ghost Valley tracks), so most turns are only signalled at the last
+moment, and its turn-now cues come 2--4 times as often as the oracle's, because its predicted turn
+flickers. Second, the driver goes the wrong way more often with the model (up to 50\,\% of the time
+on Mario Circuit~1, against 25\,\% with the oracle). Across the 11 tracks the gap follows this
+extra wrong-way time (correlation 0.67), not the agreement between the model's turn class and the
+oracle's ($-0.01$), which suggests that recovering after a mistake matters more than reading
+each turn right.
 
 On the test tracks (\cref{tab:closed}, right), the result follows the offline one. On Mario
 Circuit~2 the model's guidance with tones takes the driver from 0.04 to 0.42 laps, close to
@@ -250,7 +263,7 @@ character's voice, which a child finds friendlier than a synthetic voice, in Eng
 % ---------------------------------------------------------------------------------------------
 \section{Discussion and limitations}
 The closed loop shows that useful guidance does not require perfect perception, but a gap to the
-oracle remains, \todo{characterise it: wrong-way time, late or missed turn cues, per track}. The simulated driver is the main limitation of this evaluation: it
+oracle remains, mostly from late turn announcements and slow recovery after a mistake. The simulated driver is the main limitation of this evaluation: it
 reacts to every message the same way, never learns the track, and its absolute numbers say little
 about a real child; they compare guidance variants fairly. All results use one training seed; the
 calibration and policy changes were chosen on training and validation tracks, so only the test
