@@ -2,8 +2,19 @@
 
     python scripts/live.py
     python scripts/live.py --checkpoint checkpoints/my-run/model.pt
+    python scripts/live.py --checkpoint checkpoints/my-run/model.pt --camera "rihab Camera"
 
 Uses the recorder's driving controls (X to accelerate, arrows to steer, Esc to quit).
+
+--camera: the model reads what a camera filming the screen sees, instead of the emulator frames
+(an iPhone as a webcam: Continuity Camera, on a stand, in landscape, facing the monitor).
+``--camera list`` lists the cameras. At the start the window shows the game, then a still of the
+camera: click the 4 corners of the game screen (top-left, top-right, bottom-right, bottom-left;
+Backspace undoes a click). The corners are printed so ``--camera-corners`` can skip the clicks
+next time. Then do not move the phone or the window. Race events (GO, laps, finish) still come
+from the game itself; every turn, wrong-way and steering cue comes from the camera. A video file
+can stand in for the camera (played in real time). Needs --checkpoint (the oracle reads RAM, not
+pixels).
 """
 import argparse
 from collections import defaultdict
@@ -17,6 +28,7 @@ from time import perf_counter, sleep
 import numpy as np
 import pygame
 
+from smk.camera import ScreenWarp, check_corners
 from smk.controls import KEYMAP, SCALE
 from smk.dataset import DEFAULT_STRIDE
 from smk.env import GAME_MODE_RACE, action, list_states, make_env, physics_map
@@ -69,6 +81,92 @@ def load_predictor(path):
     return Predictor(path)
 
 
+CORNER_NAMES = ("top-left", "top-right", "bottom-right", "bottom-left")
+
+
+def parse_size(text):
+    try:
+        w, h = (int(v) for v in text.lower().split("x"))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected WIDTHxHEIGHT, got {text!r}") from None
+    return w, h
+
+
+def parse_corners(values):
+    try:
+        return check_corners([[float(v) for v in c.split(",")] for c in values])
+    except ValueError as err:
+        raise ValueError(f"--camera-corners: {err}") from err
+
+
+def pick_corners(screen, frame):
+    """Show a camera still in the window; return the 4 clicked corners of the game screen, in
+    camera pixels (Backspace undoes a click, Esc or closing the window cancels)."""
+    win_w, win_h = screen.get_size()
+    h, w = frame.shape[:2]
+    scale = min(win_w / w, win_h / h)
+    size = (round(w * scale), round(h * scale))
+    off = ((win_w - size[0]) // 2, (win_h - size[1]) // 2)
+    image = pygame.transform.smoothscale(pygame.surfarray.make_surface(frame.swapaxes(0, 1)), size)
+    points, note = [], ""
+    while True:
+        if len(points) == 4:
+            try:
+                return check_corners([((x - off[0]) / scale, (y - off[1]) / scale) for x, y in points])
+            except ValueError:
+                points, note = [], "not in order, start again: "
+        pygame.display.set_caption(f"{note}click the {CORNER_NAMES[len(points)]} corner of the game screen "
+                                   "(Backspace: undo, Esc: quit)")
+        screen.fill((0, 0, 0))
+        screen.blit(image, off)
+        for point in points:
+            pygame.draw.circle(screen, (255, 40, 40), point, 4)
+        if len(points) > 1:
+            pygame.draw.lines(screen, (255, 40, 40), False, points, 2)
+        pygame.display.flip()
+        event = pygame.event.wait()
+        if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
+            raise ValueError("corner selection cancelled")
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_BACKSPACE and points:
+            points.pop()
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            x, y = event.pos
+            if off[0] <= x < off[0] + size[0] and off[1] <= y < off[1] + size[1]:
+                points.append((x, y))
+                note = ""
+
+
+def open_camera(args, screen, obs):
+    """Start the camera, show the game for a moment so the camera films it, and register the game
+    screen in the camera image. Returns (stream, ScreenWarp)."""
+    from smk.webcam import CameraStream
+
+    stream = CameraStream(args.camera, args.camera_size)
+    try:
+        frame, _ = stream.read()                         # waits for the camera
+        if args.camera_corners:
+            corners = parse_corners(args.camera_corners)
+        else:
+            surf = pygame.surfarray.make_surface(obs.swapaxes(0, 1))
+            screen.blit(pygame.transform.scale(surf, screen.get_size()), (0, 0))
+            pygame.display.set_caption("Showing the game to the camera...")
+            pygame.display.flip()
+            shown = perf_counter()
+            while perf_counter() - shown < 1.5:             # the camera's latency, plus a margin
+                pygame.event.pump()
+                sleep(0.02)
+            frame, _ = stream.read()
+            corners = pick_corners(screen, frame)
+        print("camera corners: --camera-corners " + " ".join(f"{x:.0f},{y:.0f}" for x, y in corners), flush=True)
+        width = np.linalg.norm(corners[1] - corners[0])
+        warp = ScreenWarp(corners, frame.shape, supersample=int(np.clip(round(width / 256), 1, 4)))
+        print(f"camera: game screen {width:.0f} px wide in a {frame.shape[1]}x{frame.shape[0]} image", flush=True)
+        return stream, warp
+    except BaseException:
+        stream.close()
+        raise
+
+
 def make_tone(pan, frequency, beeps, duration):
     samples = np.zeros((round(duration * AUDIO_RATE), 2), dtype=np.int16)
     slot = len(samples) // beeps
@@ -119,12 +217,15 @@ def save_demo(path, video, cues, frames):
 def run(args):
     if args.demo and args.demo.exists():
         raise FileExistsError(args.demo)
+    if args.camera and not args.checkpoint:
+        raise ValueError("--camera needs --checkpoint: the oracle reads the game's RAM, not the camera")
     predictor = load_predictor(args.checkpoint) if args.checkpoint else None
     ref = None if predictor else Reference.load(args.state.removesuffix(".TimeTrial"))
     env = make_env(state=args.state)
     speech_process = None
     time_worker = None
     demo_dir = demo_stream = None
+    camera = warp = None
     try:
         sounds, tones = {}, {}
         if not args.mute:
@@ -145,7 +246,10 @@ def run(args):
         pygame.display.init()
         screen = pygame.display.set_mode((256 * SCALE, 224 * SCALE))
         pygame.display.set_caption(f"SMK voice copilot | {args.state}")
-        env.reset()
+        obs, _ = env.reset()
+        if args.camera:
+            camera, warp = open_camera(args, screen, obs)
+            pygame.display.set_caption(f"SMK voice copilot | {args.state} | camera")
         oracle = None
         policy = GuidancePolicy(tones=args.tones, enable_fun=False, fewer_cues=args.fewer_cues)
         previous_phase = None
@@ -211,11 +315,19 @@ def run(args):
                     if frames % DEFAULT_STRIDE == 0:
                         begin = perf_counter()
                         t = begin - started
-                        perception = predictor.perception(obs, t) if predictor else oracle.perception(labels, t)
+                        if camera:
+                            seen, age = camera.read()
+                            seen = warp(seen)
+                            timings["camera frame age"].append(age)
+                            timings["camera read + warp"].append(perf_counter() - begin)
+                        else:
+                            seen = obs
+                        model_start = perf_counter()
+                        perception = predictor.perception(seen, t) if predictor else oracle.perception(labels, t)
                         predicted = perf_counter()
                         message = policy.step(perception)
                         issued = perf_counter()
-                        timings["model" if predictor else "oracle adapter"].append(predicted - begin)
+                        timings["model" if predictor else "oracle adapter"].append(predicted - model_start)
                         timings["guidance"].append(issued - predicted)
                         if (message is None and pending_lap and perception.wrong_way_p <= 0.5 and
                                 (policy.speaking is None or t >= policy.speaking.end + MIN_GAP)):
@@ -314,6 +426,8 @@ def run(args):
         if speech_process is not None and speech_process.poll() is None:
             speech_process.terminate()
             speech_process.wait()
+        if camera:
+            camera.close()
         env.close()
         pygame.quit()
 
@@ -333,10 +447,23 @@ def main():
                         help="skip gentle advance warnings and nudges toward the next turn (not the evaluated policy)")
     parser.add_argument("--mute", action="store_true", help="run guidance without opening an audio device")
     parser.add_argument("--max-seconds", type=float, help="automatically exit after this many seconds")
+    parser.add_argument("--camera", metavar="CAMERA",
+                        help="the model reads this camera (name or index, 'list' to list them, or a video file) "
+                             "instead of the emulator frames")
+    parser.add_argument("--camera-corners", nargs=4, metavar="X,Y",
+                        help="game screen corners in the camera image (top-left, top-right, bottom-right, "
+                             "bottom-left), as printed by an earlier run; clicked if omitted")
+    parser.add_argument("--camera-size", type=parse_size, default=(1280, 720), metavar="WxH",
+                        help="camera resolution (the iPhone offers 640x480, 1280x720, 1920x1080, 1920x1440)")
     args = parser.parse_args()
+    if args.camera == "list":
+        from smk.webcam import list_cameras
+        print("\n".join(f"[{i}] {name}" for i, name in enumerate(list_cameras())))
+        return
     try:
         run(args)
-    except (OSError, ValueError, ImportError, pygame.error, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, ImportError, TimeoutError, RuntimeError, pygame.error,
+            subprocess.CalledProcessError) as exc:
         parser.exit(1, f"live copilot: {exc}\n")
 
 

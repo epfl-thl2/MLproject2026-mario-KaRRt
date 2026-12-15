@@ -42,6 +42,13 @@ With Mario's voice (clips on the shared drive, copied into `data/voices/`; see [
 .venv/bin/python scripts/live.py --voice-dir data/voices/mario-sv --tones    # Swedish
 ```
 
+With the copilot reading a camera that films the screen instead of the emulator frames (an iPhone as a webcam: Continuity Camera, on a stand facing the monitor). At the start, click the 4 corners of the game screen on the camera still; the corners are printed for `--camera-corners` next time:
+
+```bash
+.venv/bin/python scripts/live.py --camera list                                          # camera names
+.venv/bin/python scripts/live.py --checkpoint path/to/model.pt --camera "<iPhone name> Camera"
+```
+
 ## Recording gameplay
 
 ```bash
@@ -81,7 +88,7 @@ The [team plan](docs/06_plan_nov26_dec03.md) lists the recording quota and assig
 ## Layout
 
 - `integration/SuperMarioKart-Snes-v0/` — our stable-retro game integration (RAM variables, ROM hash).
-- `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`), track surfaces (`track.py`), RAM autopilot (`autopilot.py`), reference lines (`reference.py`), labels (`labels.py`), training data (`dataset.py`), models (`models.py`), training and metrics (`training.py`), camera augmentation (`augment.py`), live inference (`inference.py`), run comparison and cross-validation (`results.py`).
+- `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`), track surfaces (`track.py`), RAM autopilot (`autopilot.py`), reference lines (`reference.py`), labels (`labels.py`), training data (`dataset.py`), models (`models.py`), training and metrics (`training.py`), camera augmentation (`augment.py`), phone footage registration and alignment (`camera.py`), live camera capture (`webcam.py`), live inference (`inference.py`), run comparison and cross-validation (`results.py`).
 - `scripts/record.py`, `scripts/rerender.py` — keyboard recorder and frame regeneration.
 - `scripts/live.py`, `scripts/voice_lines.py`, `scripts/benchmark_speech.py` — live voice copilot (synthesized or recorded voice), MP4 recording, and TTS benchmarking.
 - `scripts/autorecord.py`, `smk/bot.py` — automatic recording: autopilot + recovery + deliberate mistakes.
@@ -92,7 +99,8 @@ The [team plan](docs/06_plan_nov26_dec03.md) lists the recording quota and assig
 - `scripts/compare_runs.py` — compare finished runs, mean ± std over seeds (Markdown table).
 - `scripts/cross_validate.py` — leave-one-track-out cross-validation of one configuration.
 - `scripts/export_model.py`, `smk/inference.py` — export the best model for the live loop (`Predictor`) and measure its latency.
-- `scripts/evaluate_camera.py` — camera robustness test (clean vs synthetically degraded frames).
+- `scripts/evaluate_camera.py` — camera robustness test: clean vs synthetically degraded frames, or with `--runs` clean vs phone vs synthetic on the aligned phone runs (paired, per track).
+- `scripts/align_camera.py` — turn a phone clip of the screen into a test run: click the 4 screen corners, align it in time to the replayed run by matching frame content (the emulator does not run at exactly 60 fps while recording), write `phone` and `clean` runs under `data/camera/` (never trained on) and check images under `runs/camera/`.
 - `scripts/freeze.py` — the freeze in one command: checks (`--check`), prepares the test runs, runs `evaluate_test.py` and the closed loop on the test tracks once (`--final`), saves everything in `runs/freeze/<time>/` and prints the tag commands.
 - `scripts/evaluate_test.py` — final evaluation on the frozen test tracks, once, at the freeze (`--final`; every evaluation is logged in `runs/test/log.jsonl`).
 - `smk/guidance.py`, `smk/oracle.py`, `smk/blind_driver.py`, `scripts/closed_loop.py` — guidance policy, live RAM perception, audio-only driver, closed-loop evaluation.

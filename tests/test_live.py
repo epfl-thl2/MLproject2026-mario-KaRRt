@@ -32,3 +32,32 @@ def test_save_demo_places_cues_and_preserves_stereo_interruptions(tmp_path, monk
     assert not audio[interrupt + len(tone):].any()
     command = encode.call_args.args[0]
     assert command[0] == "ffmpeg" and command[-1] == str(output)
+
+
+def test_pick_corners_maps_clicks_to_camera_pixels_with_undo(monkeypatch):
+    pygame = live.pygame
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    pygame.display.init()
+    try:
+        screen = pygame.display.set_mode((640, 480))          # a 1280x720 frame is shown at 0.5, 60 px down
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        clicks = [(110, 110), (300, 300),                     # a wrong click, undone with Backspace
+                  (400, 120), (390, 340), (100, 330)]
+        events = [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=p, button=1) for p in clicks[:2]]
+        events.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_BACKSPACE))
+        events += [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=p, button=1) for p in clicks[2:]]
+        monkeypatch.setattr(pygame.event, "wait", lambda: events.pop(0))
+        corners = live.pick_corners(screen, frame)
+        assert np.allclose(corners, [[220, 100], [800, 120], [780, 560], [200, 540]])
+    finally:
+        pygame.display.quit()
+
+
+def test_camera_needs_a_model():
+    args = Mock(camera="rihab Camera", checkpoint=None, demo=None)
+    try:
+        live.run(args)
+    except ValueError as err:
+        assert "--checkpoint" in str(err)
+    else:
+        raise AssertionError("--camera without --checkpoint must fail")
