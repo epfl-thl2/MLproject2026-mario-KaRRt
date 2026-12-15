@@ -32,7 +32,9 @@ the emulator's memory, so no frame is labelled by hand. Since no blind player co
 during the project, we evaluate it in closed loop with a simulated driver that only hears the
 guidance. On tracks never seen in training the network reaches a macro-F1 of 0.42 for the turn 16
 tiles ahead. In closed loop, model guidance raises progress from 0.34 to 0.62 laps in 90\,s
-(perfect guidance from game memory: 0.83). On the two held-out test tracks: \final{TBD}.
+(perfect guidance from game memory: 0.83). On the two held-out test tracks, evaluated once, it
+generalises to a known visual theme (F1 0.42; 0.42 laps against 0.04 without guidance) but fails on
+a new one, ice, where false wrong-way alarms make the guidance worse than none.
 \end{abstract}
 
 % ---------------------------------------------------------------------------------------------
@@ -80,7 +82,8 @@ whoever drives.
 \textbf{Split.} Of the 15 tracks of the first three cups, 13 got a reference line. We froze the
 split before training (\cref{tab:split}): 10 training tracks, Ghost Valley~2 for validation, and
 Mario Circuit~2 (a theme seen in training) and Vanilla Lake~1 (an unseen theme, ice) for testing.
-The test tracks were not used for any choice and were evaluated once, at the end. Validation and
+The test tracks were not used for any choice and were evaluated once, at the end, by one script
+run on the final commit (tag \texttt{freeze-dec15}). Validation and
 test use human runs only.
 
 \begin{table}[t]
@@ -155,6 +158,14 @@ track, the architectures and data variants are within single-seed noise ($\pm0.0
 more frames, a recurrent model or a pretrained encoder do not help, and neither did training on
 all 53 human training runs instead of 27 (0.344 vs 0.342), which also did worse in closed loop. The camera augmentation costs nothing on clean
 frames and removes most of the drop under synthetic degradation ($-4\,\%$ vs $-27\,\%$).
+
+\textbf{Test tracks.} On Mario Circuit~2, whose visual theme appears in training, \texttt{m2-final}
+reaches 0.42, exactly its cross-validation average on unseen tracks, against 0.12 for always
+predicting ``straight''; the bearing to the line has the right side 84\,\% of the time where the
+guidance uses it. On Vanilla Lake~1, the only track with ice, it scores 0.13, barely above the
+constant (0.10), and its predicted turn angles are off by $99^\circ$ on average: like Choco
+Island~1 in cross-validation, a theme the model has never seen defeats it. The human test runs
+contain no wrong-way driving, so wrong-way F1 cannot be measured there.
 \todo{camera: real phone footage results, or say it remains future work}
 
 \begin{table}[t]
@@ -174,8 +185,8 @@ Validation (Ghost Valley 2): M1 / M2 / M3 / M4 & 0.33 / 0.33 / 0.36 / 0.33 \\
 M2 with camera augmentation, clean / degraded & 0.36 / 0.35 \\
 M2 without it, clean / degraded & 0.34 / 0.25 \\
 \midrule
-\final{Test: Mario Circuit 2 / Vanilla Lake 1} & \final{-- / --} \\
-\final{Test: always ``straight''} & \final{-- / --} \\
+Test (Mario Circuit 2 / Vanilla Lake 1) & 0.42 / 0.13 \\
+Test, always ``straight'' & 0.12 / 0.10 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -189,20 +200,29 @@ about two thirds of the gain the oracle obtains. Tones help both the oracle (+0.
 The model's guidance also leaves the driver going the wrong way more often (30\,\% vs 18\,\% of
 the time with tones). \todo{per-track figure; where does the model lose most?}
 
+On the test tracks (\cref{tab:closed}, right), the result follows the offline one. On Mario
+Circuit~2 the model's guidance with tones takes the driver from 0.04 to 0.42 laps, close to
+perfect guidance (0.51). On Vanilla Lake~1 it gives almost nothing but ``wrong way'', about once
+every 3\,s (its cool-down), so the driver keeps turning round, sometimes ending behind the start
+line: 0.09 laps, against 0.35 without guidance. Speech and tones give the same result there,
+because the wrong-way cue is spoken in both. Over both test tracks: 0.25 $\pm$ 0.05 laps with
+the model and tones, 0.98 $\pm$ 0.14 with perfect guidance, 0.19 without guidance.
+
 \begin{table}[t]
 \centering
 \caption{Closed loop: progress in laps in 90\,s (mean $\pm$ s.e. over 6 seeds), simulated
-audio-only driver, \texttt{m2-final}. Train/val: 11 tracks. Test: 2 tracks, run once.}
+audio-only driver, \texttt{m2-final}. Train/val: 11 tracks. Test: Mario Circuit 2 (MC2) and
+Vanilla Lake 1 (VL1), run once at the freeze; no guidance is deterministic (one run).}
 \label{tab:closed}
-\begin{tabular}{@{}lcc@{}}
+\begin{tabular}{@{}lccc@{}}
 \toprule
-Guidance & Train / val & Test \\
+Guidance & Train / val & Test MC2 & Test VL1 \\
 \midrule
-None & 0.34 & \final{--} \\
-Model, speech & 0.57 $\pm$ 0.04 & \final{--} \\
-Model, tones & 0.62 $\pm$ 0.04 & \final{--} \\
-Oracle, speech & 0.74 $\pm$ 0.02 & \final{--} \\
-Oracle, tones & 0.83 $\pm$ 0.02 & \final{--} \\
+None & 0.34 & 0.04 & 0.35 \\
+Model, speech & 0.57 $\pm$ 0.04 & 0.24 & 0.09 \\
+Model, tones & 0.62 $\pm$ 0.04 & 0.42 & 0.09 \\
+Oracle, speech & 0.74 $\pm$ 0.02 & 0.23 & 0.83 \\
+Oracle, tones & 0.83 $\pm$ 0.02 & 0.51 & 1.46 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -234,7 +254,11 @@ oracle remains, \todo{characterise it: wrong-way time, late or missed turn cues,
 reacts to every message the same way, never learns the track, and its absolute numbers say little
 about a real child; they compare guidance variants fairly. All results use one training seed; the
 calibration and policy changes were chosen on training and validation tracks, so only the test
-tracks give unbiased numbers. 70\,\% of the training samples come from the bot. The phone camera
+tracks give unbiased numbers. The test result shows the main weakness: on a visual theme absent
+from training the model does not just miss turns, it raises false wrong-way alarms, and a
+copilot that confidently says the wrong thing is worse than silence. A deployed copilot would need
+a confidence check (e.g.\ staying quiet when its predictions flicker) and training data covering
+every theme of the game. 70\,\% of the training samples come from the bot. The phone camera
 \todo{status}. Future work: test with blind players, train on more tracks and players, and run the
 model on camera frames.
 
