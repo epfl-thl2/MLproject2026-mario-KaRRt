@@ -1,6 +1,6 @@
 # Live voice copilot and demo
 
-*Code: `scripts/live.py` (keyboard play, inference, speech and MP4 capture), `scripts/benchmark_speech.py` (synthesis timing).*
+*Code: `scripts/live.py` (keyboard play, inference, speech and MP4 capture), `smk/speech.py` (cue audio), `scripts/voice_lines.py` (lines for a recorded voice), `scripts/benchmark_speech.py` (synthesis timing).*
 
 ## 1. Run the live loop
 
@@ -17,11 +17,45 @@ The emulator targets 60 fps and the guidance policy runs every four frames (abou
 ## 2. Speech and latency
 
 - By default the live loop runs the same guidance policy as the [closed-loop evaluation](07_guidance.md#4-closed-loop-protocol), without praise. `--fewer-cues` is an option for the demo that has not been evaluated in the closed loop yet: it skips ordinary advance warnings (sharp-turn warnings stay), it drops a nudge toward the upcoming turn while the kart is less than 40° off the line, and it says nothing but the wrong-way warning while the kart faces backwards. Immediate turn cues, wrong-way warnings and off-track recovery are unchanged.
-- The live loop says “Go!” when the Time Trial countdown ends, announces the first four completed laps when speech is free, and says “Lap five complete. Finish!” at the end. Immediate guidance can interrupt a lap cue. The game’s **Retry** option resets lap tracking, guidance, and frame history at the next start.
+- The live loop says “Go!” when the Time Trial countdown ends, announces the first four completed laps when speech is free, and says “Lap five complete. Finish!” at the end. Immediate guidance (turn now, steering corrections, wrong way) can interrupt a lap cue; advance warnings and “Straight” wait for it to end. The game’s **Retry** option resets lap tracking, guidance, and frame history at the next start.
 - After the finish, the live loop reads the final timer digits from the native game image, prints the result to the terminal, and announces it to the hundredth of a second. Speech synthesis for the time runs in the background while the emulator keeps rendering. If the digits are unreadable, the terminal reports that and the finish cue still plays.
 - Add `--tones` to use the [guidance layer’s stereo tones](07_guidance.md#7-stereo-tone-cues-dec-2) for immediate turns and steering corrections. Left cues play on the left and right cues play on the right. Start, finish, and advance warnings remain spoken. MP4 capture includes both audio channels.
 - The default engine is macOS `say`. The script prepares missing clips before opening the game and reuses them from `runs/speech-cache/` on later launches. If `say` generates a silent clip, that cue falls back to asynchronous live speech while the other cached clips remain available.
 - To use Piper, install `piper-tts` into the project environment and download a voice. Keep its `.onnx` and `.onnx.json` files together. Pass `--piper-model /path/to/voice.onnx` to the live script. See the [Piper CLI instructions](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/CLI.md).
+- **Recorded voice** (e.g. a character voice for a young player, as the professor suggested): `--voice-dir <folder>` plays one recorded clip per cue, named after the cue (`LEFT_NOW.mp3`, `GO.wav`, …; `.wav`, `.mp3`, `.ogg`, `.m4a`, `.aiff` or `.flac`, converted with macOS `afconvert` when pygame cannot read them). Cues without a clip are synthesized as before, and so is the finish time, which is only known after the race. `scripts/voice_lines.py` lists the 21 lines (`--csv` writes them for whoever records them) and `--check <folder>` reports which clips are missing or misnamed. The wording can change, but keep each line's meaning and side, and keep steering lines short: the policy waits for a clip to end before the next message, so a longer clip delays the next cue. With `--tones` the 4 correction cues (`NUDGE_*`, `BACK_*`) are always tones and need no clip; the 4 turn-now cues are tones too, except for a turn that got no spoken warning, which is spoken (record them). Keep voice clips out of git (e.g. under `data/voices/`).
+
+```bash
+.venv/bin/python scripts/voice_lines.py --csv voice_lines.csv
+.venv/bin/python scripts/voice_lines.py --check data/voices/mario
+```
+
+### Mario voice in English or Swedish
+
+The copilot is meant for the professor's young nephew, who is Swedish, so we generated Mario's voice (fish.audio) in **English** and in **Swedish**. The clips are on the shared drive, not in git (`data/` is ignored). Only the folder passed to `--voice-dir` selects the language: the guidance is the same.
+
+1. Copy the two folders from the drive into the repository: `data/voices/mario/` (English) and `data/voices/mario-sv/` (Swedish), each with 21 files named after the cues.
+2. Check them: `.venv/bin/python scripts/voice_lines.py --check data/voices/mario-sv` should report `21 / 21`.
+3. Run the copilot in the language you want (hold **X**, arrows to steer, **Esc** to quit; headphones for the tones):
+
+```bash
+.venv/bin/python scripts/live.py --voice-dir data/voices/mario --tones       # English
+.venv/bin/python scripts/live.py --voice-dir data/voices/mario-sv --tones    # Swedish
+```
+
+Add `--checkpoint checkpoints/m2-final/model.pt` for guidance from the model instead of the RAM oracle, `--state <Course>.TimeTrial` for another track. Without `--tones`, the steering cues are spoken too (all 21 clips are in both folders). With `--tones`, a turn that got no spoken warning (e.g. a right turn right after a left one) is spoken (“Right!”) instead of beeped.
+
+| | English (`mario/`) | Swedish (`mario-sv/`) |
+|---|---|---|
+| Start (`GO`) | “Let's-a go!” | “Nu kör vi!” |
+| Advance warnings | “Left turn ahead.”, “Sharp left ahead, slow down!” | “Vänstersväng snart.”, “Skarp vänster, sakta ner!” |
+| Turn now / corrections (without `--tones`) | “Left!”, “Hard left!”, “Bit left.”, “Back left!” | “Vänster!”, “Skarpt vänster!”, “Lite vänster.”, “Tillbaka, vänster!” |
+| Straight / wrong way | “Straight!”, “Oh no, wrong way! Turn around!” | “Rakt fram!”, “Oj, fel håll! Vänd om!” |
+| Laps 1–4 | “Wahoo! Lap one complete!” … “Lap four complete! One more!” | “Wahoo!” (laps 1, 3) / “Yahoo!” (laps 2, 4), cut from the Swedish clips: the full lines were too long |
+| Finish | “Lap five complete. Finish! Yahoo!” | “Varv fem klart. Mål! Yahoo!” |
+| Finish time | English, synthesized after the race | English too (not recorded) |
+
+To regenerate a clip, use the line above (or `scripts/voice_lines.py` for the English list), save it under the cue's name in the right folder, and run `--check` again. A clip for a cue overrides synthesis only in the folder it is in, so a missing Swedish clip falls back to the English computer voice, not to the English Mario clip.
+
 - To check audio quickly, run `say "Left turn ahead"` in the terminal. Add `--mute` to the live script to test gameplay and policy timing without audio. Recovery tokens such as `BACK_LEFT` mean steer left while moving forward to get back toward the driving line.
 
 ```bash

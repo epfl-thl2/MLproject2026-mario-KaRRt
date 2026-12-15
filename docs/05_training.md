@@ -1,6 +1,6 @@
 # Training and baselines
 
-*Code: `smk/models.py`, `smk/training.py`, `smk/augment.py`, `smk/inference.py`, `smk/results.py`, `scripts/train.py`, `scripts/cross_validate.py`, `scripts/export_model.py`, `scripts/evaluate_camera.py`. Tests: `tests/test_training.py`, `tests/test_results.py`, `tests/test_augment.py`, `tests/test_inference.py` (synthetic runs, random weights).*
+*Code: `smk/models.py`, `smk/training.py`, `smk/augment.py`, `smk/inference.py`, `smk/results.py`, `scripts/train.py`, `scripts/cross_validate.py`, `scripts/export_model.py`, `scripts/evaluate_camera.py`, `scripts/evaluate_test.py`. Tests: `tests/test_training.py`, `tests/test_results.py`, `tests/test_augment.py`, `tests/test_inference.py`, `tests/test_evaluate_test.py` (synthetic runs, random weights).*
 
 Implements the first baselines of §3 Q4–Q5 of the [technical assessment](01_technical_assessment.md) on the samples of [04_dataset.md](04_dataset.md).
 
@@ -62,13 +62,15 @@ VAL=(20261124-153813 20261124-164733 20261124-183442)
 
 **Track balance.** The training runs are unevenly spread over tracks (Mario Circuit 1: 23 of 36 runs, about 60 % of the samples on Dec 3), so the model can learn that track's look more than turns in general. Two options, to compare against the unbalanced default:
 
-- `--max-runs-per-track N`: keep at most N training runs per track (a random subset drawn with `--seed`; validation runs are never capped). Equal data per track, but fewer samples.
+- `--max-runs-per-track N`: about N training runs per track: every human run is kept, and bot runs (a random subset drawn with `--seed`) fill the track up to N; a track with N human runs or more keeps them all and no bot run. Validation runs are never capped. Roughly equal data per track, but fewer samples. Until Dec 13 the subset was drawn among all runs, so bot runs could replace human ones (`m2-final` used 27 of its 45 human training runs).
 - `--balance-tracks`: keep every run but draw the samples of each epoch so every training track counts the same (`WeightedRandomSampler`, with replacement). The loss class weights and positive weights are computed on that same balanced distribution, so they match the class mix the model actually sees.
 
 ```bash
 .venv/bin/python scripts/train.py --model cnn --n-stack 4 --max-runs-per-track 4
 .venv/bin/python scripts/train.py --model cnn --n-stack 4 --balance-tracks
 ```
+
+**Number of training tracks.** `--train-tracks A B ...` trains on a subset of the train tracks (validation unchanged; not combinable with `--holdout-track`), e.g. to measure how the unseen-track score changes with the number of training tracks; run names and labels show the count (`cnn-s4-t4`). Each track may be listed once and must keep at least one training run after `--players`, otherwise training stops with an error, so `-tN` always means N tracks.
 
 **Players.** By default every player folder under `data/raw/` is used, including the `bot` runs of `scripts/autorecord.py`. `--players rita kenza rihab` trains only on those players' runs, e.g. to compare training with and without bot data; run names and labels show the selection (`cnn-s4-kenza+rihab+rita`). Validation is the same whatever `--players` is: every human player's runs on the validation track(s), never the bot's, so the compared models are scored on the same runs.
 
@@ -93,6 +95,14 @@ done
 ```
 
 Options other than `--tag`, `--seeds` and `--tracks` go to `train.py`. Output: a Markdown table in the terminal and `runs/cv/<tag>.md` / `.json`. Runs are named `cv-<tag>-<track>-s<seed>` and reused if finished, so an interrupted run resumes. Cost: (tracks × seeds) trainings, e.g. 6 × 3 = 18; the best validation epoch usually comes early, so `--epochs 8` keeps it to about an hour for M1 / M2 on an M3 Mac. Use the same `--epochs` for every model (8 for M1 to M4) so the comparison is like-for-like, unlike the single runs of §8 where M3 had fewer epochs.
+
+**Test evaluation (once, at the freeze).** Nothing above loads the test tracks. After the final model is chosen on cross-validation and exported, `evaluate_test.py` scores it on the human runs of Mario Circuit 2 (theme seen in training) and Vanilla Lake 1 (new theme), each reported separately and together, with the metrics of §5, the F1@16 of each run, and the F1@16 of always predicting "straight" as a floor. Render and label the test runs first (`rerender.py` / `make_labels.py` on their folders). `scripts/freeze.py --final` does all of it in order (labels, frames, this evaluation, then the closed loop on the test tracks) after checking that the code is a clean, pushed `main` and that the test tracks were never evaluated; `--check` runs only the checks.
+
+```bash
+.venv/bin/python scripts/evaluate_test.py checkpoints/m2-final/model.pt --final
+```
+
+`--final` is required, and every evaluation is appended to `runs/test/log.jsonl` (time, model file hash, git commit, runs); a second one needs `--again`, so any repeat is deliberate and the report can say how many there were. Results: `runs/test/<time>.json`. Run it from a clean commit (it warns otherwise) and tag that commit.
 
 ## 5. Metrics
 
@@ -135,7 +145,7 @@ message = policy.step(perception)             # smk.guidance.GuidancePolicy
 
 ## 8. Results
 
-Current labels, one seed, best epoch on the validation set.
+**The current results are in [10_results.md](10_results.md).** This section keeps the first results (Dec 3) for reference: one player's runs, earlier data, not comparable with the current ones. One seed, best epoch on the validation set.
 
 **Track split**: validated on Ghost Valley 2 (3 runs), a track never seen in training. Trained on one player's runs only (the team's runs on the Drive were not included yet): 36 runs on 5 of the 7 training tracks (Mario Circuit 1, Donut Plains 1, Ghost Valley 1, Choco Island 1, Bowser Castle 2), 23 of them on Mario Circuit 1. Bowser Castle 1 and 3 had no runs yet.
 
@@ -153,9 +163,9 @@ Reading: the models learn the task on a track they have seen but transfer poorly
 
 ## 9. Limitations
 
-- The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; leave-one-track-out cross-validation (§4) avoids it by scoring the final epoch, and the final numbers come from the test tracks, evaluated once at the end.
+- The best epoch is selected on the validation track and reported on the same track, which is slightly optimistic; leave-one-track-out cross-validation (§4) avoids it by scoring the final epoch, and the final numbers come from the test tracks, evaluated once at the end (see *Test evaluation* in §4).
 - One validation track (Ghost Valley 2), recorded by one player with clean runs only so far: few wrong-way frames, so the `wrong_way` scores are not meaningful until the planned messy runs are recorded.
-- Label version: the results above use the current labels (thresholds scaled with the horizon, see [03_labels.md](03_labels.md)). The earlier single-track numbers (macro-F1 ≈ 0.81 on Mario Circuit 1) used the first version, with the same 15° / 60° thresholds at every horizon, and are not comparable. The labels will be regenerated (`make_labels.py`) once the line-match fix (#14) is merged, and the table above updated. Classes absent from a validation set show `n/a` and are left out of macro-F1.
+- Label version: the results above use the current labels (thresholds scaled with the horizon, see [03_labels.md](03_labels.md)). The earlier single-track numbers (macro-F1 ≈ 0.81 on Mario Circuit 1) used the first version, with the same 15° / 60° thresholds at every horizon, and are not comparable. The labels were regenerated after the line-match fix (#14); the current results ([10_results.md](10_results.md)) use them. Classes absent from a validation set show `n/a` and are left out of macro-F1.
 - M4 receives the 2×-pooled frames upsampled back to 112 × 256, so the ResNet sees an interpolated image rather than the real pixels. Loading the frames at full resolution (`factor=1`, `upsample=1`) would fix this but keeps 4× more pixels in memory (all frames are loaded at once), so it is left for later.
 - Some tracks share a theme (Ghost Valley 1 / 2, the Bowser Castles, Mario Circuit 1 / 2), so holding one out can mean "unseen layout, seen theme". The test tracks cover both cases (Mario Circuit 2: seen theme; Vanilla Lake 1: new theme) and are reported separately.
 - Loss weights, width and epochs are first choices, not tuned.

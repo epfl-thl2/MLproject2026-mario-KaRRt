@@ -58,7 +58,7 @@ class RunResult:
         """e.g. 'cnn-s4 @e840aa4' or 'resnet18-s1-cam [GhostValley1] @e840aa4' ('+dirty' = uncommitted
         changes, no '@' = code not recorded, '-cam' = camera augmentation, '-max4' = at most 4 training
         runs per track, '-bal' = track-balanced sampling, '-kenza+rita' = only those players' runs,
-        [track] = held-out track)."""
+        '-t4' = trained on 4 of the train tracks, [track] = held-out track)."""
         cfg = self.config
         code = cfg.get("code") or {}
         commit = f" @{code['commit'][:7]}" if code.get("commit") else ""
@@ -67,7 +67,8 @@ class RunResult:
         options = ("-cam" if cfg.get("camera_p") else "") \
             + (f"-max{cfg['max_runs_per_track']}" if cfg.get("max_runs_per_track") else "") \
             + ("-bal" if cfg.get("balance_tracks") else "") \
-            + (f"-{'+'.join(sorted(cfg['players']))}" if cfg.get("players") else "")
+            + (f"-{'+'.join(sorted(cfg['players']))}" if cfg.get("players") else "") \
+            + (f"-t{len(cfg['train_tracks'])}" if cfg.get("train_tracks") else "")
         holdout = f" [{cfg['holdout_track']}]" if cfg.get("holdout_track") else ""
         return f"{model}-s{cfg['n_stack']}{options}{holdout}{commit}{dirty}"
 

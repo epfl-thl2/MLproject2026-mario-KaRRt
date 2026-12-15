@@ -298,8 +298,8 @@ def test_load_split_holds_out_one_track(three_tracks):
 
 def test_load_split_caps_training_runs_only(three_tracks):
     assert len(load_split(TrainConfig(players=["p"]))[0]) == 4                # A has 3 runs, B 1
-    train, val = load_split(TrainConfig(max_runs_per_track=1))
-    assert len(train) == 2 and tracks_of(train) == ["A", "B"] and tracks_of(val) == ["C"]
+    train, val = load_split(TrainConfig(max_runs_per_track=1))               # human runs are never capped
+    assert len(train) == 4 and tracks_of(train) == ["A", "B"] and tracks_of(val) == ["C"]
     train, val = load_split(TrainConfig(max_runs_per_track=1, holdout_track="B"))
     assert tracks_of(train) == ["A", "C"] and tracks_of(val) == ["B"]
 
@@ -321,6 +321,26 @@ def test_fit_with_track_balancing(tmp_path):
     cfg = TrainConfig(epochs=1, batch_size=16, width=8, device="cpu", balance_tracks=True)
     val = fit(SmallCNN(width=8), runs[:2], runs[2:], cfg, tmp_path / "out", tmp_path / "ckpt")
     assert 0.0 <= val[MAIN_HEAD]["macro_f1"] <= 1.0
+
+
+def test_load_split_trains_on_a_subset_of_the_train_tracks(three_tracks):
+    train, val = load_split(TrainConfig(train_tracks=["B"]))
+    assert tracks_of(train) == ["B"] and tracks_of(val) == ["C"]               # validation unchanged
+    with pytest.raises(ValueError, match="not train tracks"):
+        load_split(TrainConfig(train_tracks=["C"]))                            # the val track
+    with pytest.raises(ValueError, match="combined"):
+        load_split(TrainConfig(train_tracks=["B"], holdout_track="A"))
+
+
+def test_train_tracks_are_listed_once_and_each_keeps_a_training_run(three_tracks):
+    with pytest.raises(ValueError, match="more than once"):
+        load_split(TrainConfig(train_tracks=["A", "A"]))                       # would be labelled -t2
+    with pytest.raises(ValueError, match=r"no training runs on \['B'\]"):
+        load_split(TrainConfig(train_tracks=["A", "B"], players=["bot"]))      # the bot has no run on B
+    train, _ = load_split(TrainConfig(train_tracks=["A"], players=["bot"]))
+    assert tracks_of(train) == ["A"]
+    with pytest.raises(ValueError, match=r"no training runs on \['B'\]"):
+        load_split(TrainConfig(train_tracks=["A", "B"], split="runs", val_runs=["run_B0"]))  # B's only run validates
 
 
 def test_players_select_the_training_runs_only(three_tracks):

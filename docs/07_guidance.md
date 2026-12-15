@@ -103,7 +103,7 @@ Test tracks are refused unless `--final`. Metrics: progress along the line (laps
 
 - **Stereo tone cues**: tested, section 7 — same driving, 4× less speech. Recommended for the live demo; whether they actually help a person can only be judged with people.
 - **Driver model**: the remaining gap to a human (Kenza: ~3 laps in 90 s on Bowser Castle) is now on the driver side (fixed-duration turn holds, always-right U-turn). Worth one improvement before the model condition, e.g. a U-turn toward the line and turns held until `STRAIGHT` with corrections.
-- **Model condition**: in `closed_loop.py` since Dec 8 (section 4); results once the model with the steering head is exported → oracle vs model gap = cost of imperfect perception.
+- **Model condition**: in `closed_loop.py` since Dec 8 (section 4); results and the calibration of the model's outputs in section 8.
 - **Requests**: Rita — `steer_to_line_8` head (+ optionally `next_turn_dir` / `next_turn_angle`); Rihab — `moving` flag from frames, measured TTS durations, tone cues from `TONE_SPEC` (tones on their own channel, mixed over speech).
 - Fewer messages: tune cooldowns/thresholds against messages/min, with lap completion as the constraint.
 
@@ -144,3 +144,60 @@ Test tracks are refused unless `--final`. Metrics: progress along the line (laps
 
 **Caveats.** The driver model treats a tone exactly like the corresponding word; real players may confuse or miss tones, or need training. Reaction times are assumptions. 3 seeds per track is small. This is a test of the guidance *logic* with faster cues, not evidence about blind players.
 
+## 8. Model guidance and its calibration (Dec 12)
+
+**Question.** How much of the oracle's benefit survives with the vision model's perception, and why is some lost?
+
+**Setup.** `m2-final` (10 train tracks, seed 0, best epoch on Ghost Valley 2), conditions of section 4 on the 11 train / val tracks, 90 s, seeds 0–2. The Dec 3 model without the steering head as an ablation.
+
+**Raw model** (no calibration):
+
+| Condition | Progress (laps) | Wrong-way time | `WRONG_WAY` / min | `NUDGE` / min |
+|---|---|---|---|---|
+| none | 0.34 | 17 % | 0 | 0 |
+| oracle, speech | 0.80 | 19 % | 4.1 | 18.6 |
+| oracle, tones | 0.88 | 19 % | 4.0 | 21.8 |
+| `m2-final`, speech | 0.40 ± 0.07 | 38 % | 10.4 | 3.9 |
+| `m2-final`, tones | 0.39 | 41 % | 10.9 | 5.7 |
+| `m2-cam-final`, speech | 0.32 | 42 % | 13.1 | 4.8 |
+| Dec 3 model, no steering head | 0.42 | 40 % | 8.3 | 0 |
+
+**Why.** Step by step against the oracle (5 tracks × 2 seeds, not driving the wrong way):
+
+- The steering angle shrinks towards zero: mean |angle| 13° vs 66°, slope 0.10. Where the oracle is > 25° off the line the model says > 25° on only 18 % of steps, though on the right side on 79 %. So `NUDGE` almost never fires, and the steering head adds nothing in the loop (the Dec 3 model without it does as well).
+- Wrong way: the model says wrong way on 36 % of the steps where the oracle does not. Off road is detected (82 % of off-road steps).
+- Turning off `WRONG_WAY` alone gives +0.08 ± 0.06 laps; a stricter threshold alone (0.9) +0.07 ± 0.04.
+
+**Calibration.** Both outputs keep their ranking but not their scale, so `Predictor.perception` rescales them for the policy (`smk/inference.py`, `predict()` stays raw): `steer_angle` × 3 (a nudge from ~8° of predicted angle) and `wrong_way_p` remapped so that a model probability of 0.9 is the policy's 0.5. Chosen among 4 settings on seeds 0–2 (paired change vs raw: × 2 +0.00, × 3 +0.05, × 5 +0.02, × 3 with wrong way at 0.9 +0.19 ± 0.06); the two together work, each alone barely does. Confirmed on **new seeds 3–5**:
+
+| Condition (seeds 3–5) | Progress (laps) | Paired change vs raw | Tracks better | Wrong-way time | `NUDGE` / min | `WRONG_WAY` / min | Messages / min |
+|---|---|---|---|---|---|---|---|
+| oracle, speech | 0.77 | | | 21 % | 19.0 | 4.4 | 46 |
+| oracle, tones | 0.86 | | | 16 % | 21.7 | 3.5 | 59 |
+| `m2-final` raw, speech | 0.40 | | | 42 % | 4.2 | 11.1 | 44 |
+| **`m2-final` calibrated, speech** | **0.52 ± 0.07** | **+0.12 ± 0.05** | 8 / 11 | 30 % | 20.2 | 5.1 | 53 |
+| `m2-final` raw, tones | 0.41 | | | 40 % | 4.7 | 11.1 | 51 |
+| `m2-final` calibrated, tones | 0.49 | +0.08 ± 0.07 | 8 / 11 | 35 % | 23.1 | 5.9 | 75 |
+
+**Findings.** With speech, the calibration closes about a third of the gap to the oracle (0.40 → 0.52, oracle 0.77); with tones the gain is within noise and the cues reach 75 / min. It is not uniform: Mario Circuit 1 and 3 and Donut Plains 2 do not improve. The remaining gap is perception (turn class at 32 tiles agrees with the oracle on 42 % of steps, wrong way still 1.5× the oracle's time).
+
+**Caveats.** The calibration was chosen in the closed loop on the train / val tracks (the model was trained on 10 of them), so these numbers are optimistic; the test tracks, run once at the freeze with this calibration fixed, are the unbiased result. `closed_loop.py --steer-scale 1 --wrong-way-threshold 0.5` reproduces the raw model; every run records its calibration.
+
+## 9. Turn cues: no early "Straight", spoken unannounced turns (Dec 13)
+
+**Problem** (live test with Mario's voice and tones, Mario Circuit 1): the voice never said "right", and speech and tones felt out of sync. A replay showed why. The track's only real right turn (92°) follows a left turn and a 23° kink, so the road ahead is never straight for 32 tiles before it: no `SOON` warning fires, and the turn is announced only by its `NOW` cue, a tone with `--tones`. And "Straight" came 0.3 s before that right turn, as soon as the left turn ended.
+
+**Change** (`smk/guidance.py`):
+- `STRAIGHT` only once the road has been straight at 16 and 32 tiles for `STRAIGHT_HOLD` = 0.5 s (`straight_hold=0` gives the old rule).
+- With tones, a `NOW` cue whose turn got no spoken warning is spoken instead of a tone (`speak_unannounced`), so every turn is said at least once. With `--tones` the live loop now also loads the `*_NOW` voice clips.
+
+**Closed loop** (11 train / val tracks, 90 s; oracle seeds 0–2, `m2-final` with its calibration seeds 3–5; paired with the same runs under the old rules):
+
+| Guidance | Old rules | New rules | Paired change | Tracks better |
+|---|---|---|---|---|
+| oracle, speech | 0.80 | 0.75 | −0.05 ± 0.05 | 4 / 11 |
+| oracle, tones | 0.88 | 0.83 | −0.05 ± 0.04 | 5 / 11 |
+| `m2-final`, speech | 0.52 | 0.54 | +0.02 ± 0.04 | 6 / 11 |
+| `m2-final`, tones | 0.49 | **0.62** | **+0.14 ± 0.07** | 8 / 11 |
+
+The model's turn classes flicker, so under the old rule it said "Straight" 7.7 times a minute with tones, often between two parts of one turn; with the hold, 3.0. With the oracle's exact classes the hold only makes the driver keep turning a little longer (−0.05, within noise). Kept because the model-guided copilot is the system we evaluate and demo. Spoken messages with tones go from 12–16 to 14–24 per minute. Both changes were measured together, once, not tuned.

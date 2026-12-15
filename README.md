@@ -10,6 +10,7 @@ A real-time audio copilot that helps blind players play Super Mario Kart (SNES):
 - [Emulator go/no-go check](docs/02_emulator_check.md) — results on Apple Silicon, verified RAM map, setup instructions.
 - [Label generator](docs/03_labels.md) — reference lines, per-frame anticipation labels, checks.
 - [Dataset loader](docs/04_dataset.md) — frames ↔ labels alignment, masks, mirror augmentation, splits.
+- **[Results](docs/10_results.md)** — current results: cross-validation, new player, model and data comparisons, steering, camera, closed loop.
 - [Training and baselines](docs/05_training.md) — models M0–M2, heads, losses and balancing, seeds, metrics, outputs.
 - [Plan Nov 26 – Dec 3](docs/06_plan_nov26_dec03.md) — this week's goals, decisions and tasks per person.
 - [Guidance layer](docs/07_guidance.md) — model ↔ guidance ↔ TTS interface, oracle, audio-only driver, closed-loop results.
@@ -33,6 +34,13 @@ Run the commands below from the repository root. Generate the Time Trial start s
 ```
 
 This opens Mario Circuit 1 Time Trial with guidance from the RAM oracle. Hold **X** to accelerate, steer with the **arrow keys**, and press **Esc** to quit. See the [live copilot guide](docs/08_live_copilot.md) for speech setup, checkpoints, demo recording, and verification status.
+
+With Mario's voice (clips on the shared drive, copied into `data/voices/`; see [Mario voice in English or Swedish](docs/08_live_copilot.md#mario-voice-in-english-or-swedish)):
+
+```bash
+.venv/bin/python scripts/live.py --voice-dir data/voices/mario --tones       # English
+.venv/bin/python scripts/live.py --voice-dir data/voices/mario-sv --tones    # Swedish
+```
 
 ## Recording gameplay
 
@@ -75,7 +83,7 @@ The [team plan](docs/06_plan_nov26_dec03.md) lists the recording quota and assig
 - `integration/SuperMarioKart-Snes-v0/` — our stable-retro game integration (RAM variables, ROM hash).
 - `smk/` — shared package: environment helpers (`env.py`), episode recording / loading / re-rendering (`recording.py`), track surfaces (`track.py`), RAM autopilot (`autopilot.py`), reference lines (`reference.py`), labels (`labels.py`), training data (`dataset.py`), models (`models.py`), training and metrics (`training.py`), camera augmentation (`augment.py`), live inference (`inference.py`), run comparison and cross-validation (`results.py`).
 - `scripts/record.py`, `scripts/rerender.py` — keyboard recorder and frame regeneration.
-- `scripts/live.py`, `scripts/benchmark_speech.py` — live voice copilot, MP4 recording, and TTS benchmarking.
+- `scripts/live.py`, `scripts/voice_lines.py`, `scripts/benchmark_speech.py` — live voice copilot (synthesized or recorded voice), MP4 recording, and TTS benchmarking.
 - `scripts/autorecord.py`, `smk/bot.py` — automatic recording: autopilot + recovery + deliberate mistakes.
 - `scripts/make_start_states.py` — Time Trial start states for all 15 unlocked courses (`<Course>.TimeTrial`).
 - `scripts/make_reference.py`, `scripts/make_labels.py` — reference line per track (`--all` for every track), labels per episode.
@@ -85,6 +93,8 @@ The [team plan](docs/06_plan_nov26_dec03.md) lists the recording quota and assig
 - `scripts/cross_validate.py` — leave-one-track-out cross-validation of one configuration.
 - `scripts/export_model.py`, `smk/inference.py` — export the best model for the live loop (`Predictor`) and measure its latency.
 - `scripts/evaluate_camera.py` — camera robustness test (clean vs synthetically degraded frames).
+- `scripts/freeze.py` — the freeze in one command: checks (`--check`), prepares the test runs, runs `evaluate_test.py` and the closed loop on the test tracks once (`--final`), saves everything in `runs/freeze/<time>/` and prints the tag commands.
+- `scripts/evaluate_test.py` — final evaluation on the frozen test tracks, once, at the freeze (`--final`; every evaluation is logged in `runs/test/log.jsonl`).
 - `smk/guidance.py`, `smk/oracle.py`, `smk/blind_driver.py`, `scripts/closed_loop.py` — guidance policy, live RAM perception, audio-only driver, closed-loop evaluation.
 - `configs/splits.json` (`smk/splits.py`) — the frozen train / val / test tracks.
 - `references/` — committed reference lines (one per track).

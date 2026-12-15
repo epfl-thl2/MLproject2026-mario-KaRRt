@@ -27,13 +27,17 @@ defined as in training (smk.training.evaluate):
                         and its sign arbitrary), line > 5 deg to one side (as side_acc)
     steer_side_guided   same, on the steps where the guidance uses the side: off road or
                         > 25 deg off the line (as side_acc_guided)
+The model's perception is calibrated (smk.inference: steer angle x --steer-scale, wrong way from
+--wrong-way-threshold; recorded with each run), so the wrong_way agreement is that of the
+calibrated decision. --steer-scale 1 --wrong-way-threshold 0.5 gives the raw model.
 
-Writes runs/closed_loop/results.jsonl (one line per run) and prints a summary table.
+Writes runs/closed_loop/results.jsonl (or --out; one line per run) and prints a summary table.
 """
 import argparse
 import json
 import time
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
 
@@ -43,7 +47,7 @@ from smk.blind_driver import TONE_REACTION_FAST, BlindDriver, NoGuidanceDriver
 from smk.dataset import DEFAULT_MAX_OFFSET
 from smk.env import GAME_MODE_RACE, REPO, action, make_env, physics_map
 from smk.guidance import GuidancePolicy
-from smk.inference import Predictor
+from smk.inference import STEER_SCALE, WRONG_WAY_THRESHOLD, Predictor
 from smk.oracle import OracleLabeler
 from smk.reference import Reference
 from smk.track import SURFACE_ROAD, surface_category
@@ -163,7 +167,13 @@ def main():
     p.add_argument("--seeds", nargs="*", type=int, default=[0, 1, 2])
     p.add_argument("--seconds", type=float, default=90)
     p.add_argument("--final", action="store_true", help="allow the frozen test tracks")
+    p.add_argument("--out", type=Path, help="results file (default runs/closed_loop/results.jsonl); "
+                   "give each parallel run its own file")
     p.add_argument("--model", help="exported model file (scripts/export_model.py), for the model conditions")
+    p.add_argument("--steer-scale", type=float, default=STEER_SCALE,
+                   help="model steer angle x this for the guidance (1 = raw; smk/inference.py)")
+    p.add_argument("--wrong-way-threshold", type=float, default=WRONG_WAY_THRESHOLD,
+                   help="model wrong-way probability that counts as wrong way (0.5 = raw)")
     args = p.parse_args()
     unknown = set(args.conditions) - set(GUIDED) - {"none", "autopilot"}
     if unknown:
@@ -172,14 +182,16 @@ def main():
     if set(args.conditions) & set(MODEL):
         if not args.model:
             raise SystemExit("the model conditions need --model <exported model.pt>")
-        predictor = Predictor(args.model)
+        predictor = Predictor(args.model, steer_scale=args.steer_scale,
+                              wrong_way_threshold=args.wrong_way_threshold)
     tracks = args.tracks or splits.tracks("train") + splits.tracks("val")
     for tr in tracks:
         if splits.split_of(tr) == "test" and not args.final:
             raise SystemExit(f"{tr} is a frozen test track; pass --final only for the final evaluation")
-    OUT.mkdir(parents=True, exist_ok=True)
+    out = args.out or OUT / "results.jsonl"
+    out.parent.mkdir(parents=True, exist_ok=True)
     rows = []
-    with open(OUT / "results.jsonl", "a") as fh:
+    with open(out, "a", buffering=1) as fh:          # line-buffered: whole lines only
         for tr in tracks:
             for cond in args.conditions:
                 for seed in (args.seeds if cond in GUIDED else [0]):
@@ -189,6 +201,8 @@ def main():
                     r["split"] = splits.split_of(tr)
                     if cond in MODEL:
                         r["model"] = str(args.model)
+                        r["calibration"] = {"steer_scale": args.steer_scale,
+                                            "wrong_way_threshold": args.wrong_way_threshold}
                     fh.write(json.dumps(r) + "\n")
                     rows.append(r)
                     print(f"{tr:14s} {cond:10s} seed {seed}  laps {r['laps_completed']}  "

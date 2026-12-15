@@ -119,3 +119,8 @@ def test_metrics_of_heads_a_run_lacks_show_as_dashes(tmp_path):
     write_run(tmp_path, "a", 0, 0.5)                                       # trained before the steering head
     rows = compare(load_results(train_dir=tmp_path))
     assert "| – |" in format_table(rows) and "0.500" in format_table(rows)
+
+
+def test_label_names_the_number_of_training_tracks(tmp_path):
+    write_run(tmp_path, "a", 0, 0.5, train_tracks=["A", "B", "C", "D"])
+    assert compare(load_results(train_dir=tmp_path))[0]["label"] == "cnn-s1-t4"
