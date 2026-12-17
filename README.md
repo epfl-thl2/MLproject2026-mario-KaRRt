@@ -21,12 +21,26 @@ The model runs in about 1 ms per frame on a laptop CPU, from the emulator's fram
 
 ## Demo
 
-<!-- TODO: add the links (Drive or YouTube) or files in docs/media/. -->
-
 | | |
 |---|---|
 | **The setup**: a phone, propped on the desk, films the laptop screen. A helper runs the guided setup screen (`--camera-wizard`: photo, then clicking the 4 corners of the game picture), and the race starts with the copilot reading the game from the camera. The video is silent. | [video (33 s)](https://drive.google.com/file/d/1A2qr7RfkNRruxfuPMLqNHW8WYGSNvk9u/view) |
 | **A race with the copilot**: a blindfolded player on Mario Circuit 1, guided by Mario's voice and stereo tones, including a recovery back onto the track. The turn and steering cues came from the model, not from the game's memory (a few cues, like the race events, always come from the game: see section 4.2). The cues played in the player's earphones, so the video is silent. | [video (37 s)](https://drive.google.com/file/d/11OHV2HqCa8O13VTRKpe7GFs1CBIteI8B/view) |
+
+---
+
+## Quick start: play with the copilot
+
+You need the setup of [section 1](#1-setup) (with the game ROM), the model `m2-final` from [section 2](#2-get-the-data-and-the-models), an iPhone filming the screen (Continuity Camera) and headphones. Then:
+
+```bash
+.venv/bin/python scripts/live.py --checkpoint checkpoints/m2-final/model.pt --camera "<iPhone name> Camera" --camera-wizard --tones
+```
+
+- `.venv/bin/python scripts/live.py --camera list` shows the camera names.
+- Hold **X** to accelerate, steer with the **arrow keys**, **Esc** to quit.
+- Add `--coach --steer-tone` for the steering ticks and the off-road hum ([section 4.2](#42-for-a-blind-player)).
+- Add `--voice-dir data/voices/mario` for Mario's voice, if you have the clips (available on request).
+- No phone? Drop `--camera "<iPhone name> Camera" --camera-wizard` and the model reads the emulator's frames (then use `--steer-tone model`).
 
 ---
 
@@ -112,6 +126,8 @@ Validation and test use **human runs only**. Bot runs are training data only.
 ---
 
 ## Contents
+
+- [Quick start: play with the copilot](#quick-start-play-with-the-copilot)
 
 1. [Setup](#1-setup)
 2. [Get the data and the models](#2-get-the-data-and-the-models)
