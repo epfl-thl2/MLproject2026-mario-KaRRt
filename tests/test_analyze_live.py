@@ -75,3 +75,19 @@ def test_a_turn_entered_backwards_is_not_a_missed_turn():
     s, game = session([(5.0, -1)], camera_sees=set(), game_sees=set(), messages=[])
     s["true_wrong_way"] = np.ones(len(s["t"]))
     assert [row[2] for row in analyze.explain_turns(s, game)] == ["while going the wrong way"]
+
+
+def test_steering_keys_taps_holds_and_reactions(capsys):
+    key_t = [0.0, 1.0, 1.2, 2.0, 4.0, 5.0]
+    held = ["B", "B+LEFT", "B", "B+RIGHT", "B", "B+LEFT"]
+    presses = analyze.steering_presses(key_t, held, 6.0)
+    assert presses == [(1.0, 1.2, -1), (2.0, 4.0, 1), (5.0, 6.0, -1)]                # the last one still down
+    tone_t, level = np.array([0.5, 0.9, 1.5, 2.0, 2.5, 3.0]), np.array([-2, -2, 3, 3, 3, 3])
+    start, stop = analyze.key_reactions(presses, tone_t, level)
+    assert np.allclose(start, [0.5, 0.5]) and np.allclose(stop, [1.0])               # right: held 1 s too long
+    s = {"key_t": np.array(key_t), "key_held": np.array(held), "t": np.array([0.0, 6.0]),
+         "tone_t": tone_t, "tone_level": level}
+    analyze.report_keys(s)
+    assert "3 presses, median 1.00 s, 67% held" in capsys.readouterr().out
+    analyze.report_keys({"t": np.array([0.0, 6.0])})                                 # an older session
+    assert capsys.readouterr().out == ""

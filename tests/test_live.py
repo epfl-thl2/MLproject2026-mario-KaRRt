@@ -115,12 +115,17 @@ def test_session_log_saves_what_the_analysis_reads(tmp_path):
         p = Perception(t=k / 15, turn_class_8=0, turn_class_16=1, turn_class_32=2, warning_p=0.1,
                        wrong_way_p=0.0, road_margin=2.0, steer_angle=None if k == 0 else 0.1)
         log.step(k / 15, 4 * k, frame, frame, p, truth if k else None, 32)
+    for t, pressed in ((0.0, ["B"]), (0.1, ["LEFT", "B"]), (0.2, ["B", "LEFT"]), (0.3, ["B"])):
+        log.press(t, pressed)
     path = tmp_path / "session.npz"
     log.save(path, [Message(GO, 0.0, 0.5), Message(TOKENS["LEFT_NOW"], 0.1, 0.1, "tone")])
     with np.load(path) as z:
         assert z["game"].shape == z["camera"].shape == (3, 112, 256, 3)
         assert np.isnan(z["model_steer_angle"][0]) and np.isnan(z["true_speed"][0]) and z["true_speed"][1] == 1
+        assert list(z["key_held"]) == ["B", "B+LEFT", "B"] and list(z["key_t"]) == [0.0, 0.1, 0.3]    # changes only
         assert list(z["msg_name"]) == ["GO", "LEFT_NOW"] and list(z["msg_modality"]) == ["speech", "tone"]
+    log.save(path, [])                                   # a second run keeps the first one
+    assert path.exists() and len(list(tmp_path.glob("session_*.npz"))) == 1
 
 
 class FakeCamera:
@@ -207,3 +212,89 @@ def test_backspace_with_no_click_asks_for_a_new_picture(monkeypatch):
         assert live.pick_corners(screen, np.zeros((720, 1280, 3), np.uint8)) is None
     finally:
         pygame.display.quit()
+
+
+def test_steer_tone_tick_follows_the_game_and_keeps_quiet():
+    from smk.guidance import GuidancePolicy, Perception
+    from smk.steer_tone import SteeringTone
+
+    game = {"steer_needed_8": 0.9, "lateral_offset": 0.0, "heading_error": -0.9,
+            "speed": 15.0, "wrong_way": 0.0}
+    moved = GuidancePolicy()
+    moved.step(Perception(t=0.0, turn_class_8=0, turn_class_16=0, turn_class_32=0, warning_p=0.0,
+                          wrong_way_p=0.0, road_margin=3.0, moving=True))
+
+    def tick(**kw):
+        return live.steer_tone_tick(**{"source": "game", "tone": SteeringTone(), "policy": GuidancePolicy(),
+                                       "t": 1.0, "game": game, "model_bearing": -0.9, "model_backwards": False,
+                                       "speed": None, "speech_process": None, **kw})[0]
+
+    assert tick() > 0                                     # the game: steer right
+    assert tick(source="model") < 0                       # the model: steer left
+    assert tick(game={**game, "speed": 1.0}) is None      # standing at the start
+    assert tick(game={**game, "speed": 1.0}, policy=moved) > 0   # stuck later: which way to turn
+    assert tick(game={**game, "heading_error": 2.5}) > 0         # facing back: still ticking toward the road
+    assert tick(source="model", game=None, model_backwards=True) is None
+    turning = GuidancePolicy(coach=True, steer_tone=True)
+    for k in range(20):
+        turning.step(Perception(t=k / 15, turn_class_8=0, turn_class_16=0, turn_class_32=0, warning_p=0.0,
+                                wrong_way_p=1.0, road_margin=3.0, track_heading=-2.5))
+    assert turning.turning_back and tick(game={**game, "heading_error": 2.5}, policy=turning) > 0
+    assert tick(source="model", game={**game, "heading_error": 2.5}, policy=turning) > 0    # the game there too
+
+
+def test_game_wrong_way_ignores_the_turned_around_flag_when_standing_or_facing_ahead():
+    sideways = {"heading_error": 1.8, "wrong_way": 1.0}
+    assert live.game_wrong_way(sideways, 15.0) and not live.game_wrong_way(sideways, 0.0)
+    assert not live.game_wrong_way({"heading_error": 0.85, "wrong_way": 1.0}, 15.0)      # 49 deg off: live run, Dec 16
+    assert live.game_wrong_way({"heading_error": 2.5, "wrong_way": 0.0}, 0.0)
+
+
+def test_road_hum_follows_the_game_and_stops():
+    from smk.guidance import GuidancePolicy
+    from smk.steer_tone import RoadSound
+
+    road, policy = RoadSound(), GuidancePolicy()
+    game = {"road_margin": -6.0, "steer_needed_8": 0.0, "lateral_offset": 6.0, "heading_error": 0.0}
+    left, right = live.road_hum_volume(road, policy, game, None)
+    assert left > 0 and right == 0                            # right of the line: the road is left
+    assert live.road_hum_volume(road, policy, {**game, "heading_error": 2.5}, None) == (0.0, 0.0)
+    assert live.road_hum_volume(road, policy, None, None) == (0.0, 0.0)      # not racing
+    assert live.road_hum_volume(road, policy, {**game, "road_margin": 2.0}, None) == (0.0, 0.0)
+
+
+def test_game_turn_sides_here_and_soon():
+    game = {"turn_class_8": 0, "turn_class_16": 0, "turn_class_32": 1, "next_turn_dist": 60.0, "next_turn_dir": 1,
+            "speed": 12.0}
+    assert live.game_turn_sides(game) == (-1,)                                   # left within 32 tiles, right 5 s away
+    assert live.game_turn_sides({**game, "speed": 20.0}) == (-1, 1)              # right 3 s away
+    assert live.game_turn_sides({**game, "turn_class_32": 0}) == ()
+
+
+def test_game_turn_ahead_calls_a_real_turn_in_time():
+    game = {"next_turn_dist": 30.0, "next_turn_dir": -1, "next_turn_angle": -1.9, "speed": 20.0}
+    assert live.game_turn_ahead(game) == (-1, -1.9)
+    assert live.game_turn_ahead({**game, "next_turn_dist": 60.0}) == (0, 0.0)         # too early
+    assert live.game_turn_ahead({**game, "next_turn_angle": -0.2}) == (0, 0.0)        # too gentle
+
+
+def test_game_turns_are_called_once_each_even_twice_the_same_way():
+    from smk.guidance import GuidancePolicy, Perception
+
+    policy = GuidancePolicy(coach=True, steer_tone=True)
+    turns = [(0, 0.0)] * 15 + [(-1, -1.9)] * 30 + [(-1, -1.2)] * 45 + [(0, 0.0)] * 15
+    for k, turn in enumerate(turns):
+        policy.step(Perception(t=k / 15, turn_class_8=0, turn_class_16=0, turn_class_32=0, warning_p=0.0,
+                               wrong_way_p=0.0, road_margin=3.0, moving=True, track_heading=0.0,
+                               game_road_margin=3.0, game_line_bearing=0.0, game_turn_ahead=turn))
+    assert [m.token.name for m in policy.log if m.token.name.endswith("_SOON")] == ["LEFT_SOON"] * 2
+
+
+def test_countdown_says_three_two_one_a_second_apart():
+    def ram(frames_left):
+        out = np.zeros(0x200, np.uint8)
+        out[0x146], out[0x147] = (-frames_left % 0x10000) & 255, (-frames_left % 0x10000) >> 8
+        return out
+
+    said = [(left, live.countdown_cue(ram(left)).name) for left in range(239, -1, -1) if live.countdown_cue(ram(left))]
+    assert said == [(180, "COUNT_3"), (120, "COUNT_2"), (60, "COUNT_1")]
