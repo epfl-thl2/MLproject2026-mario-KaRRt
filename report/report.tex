@@ -17,7 +17,7 @@
 
 \author{
   \IEEEauthorblockN{Kenza OUDRHIRI, Rita NAIMI, Rihab BELMEKKI}
-  \IEEEauthorblockA{EPFL, CS-433 Machine Learning, Project 2, Prof. Ola Svensson}
+  \IEEEauthorblockA{EPFL, CS-433 Machine Learning, Project 2, supervised by Prof. Ola Svensson}
 }
 
 \maketitle
@@ -31,19 +31,21 @@ predictions into short spoken cues and stereo tones. All labels are computed aut
 the emulator's memory, so no frame is labelled by hand. Since no blind player could test the system
 during the project, we evaluate it in closed loop with a simulated driver that only hears the
 guidance. On tracks never seen in training the network reaches a macro-F1 of 0.42 for the turn 16
-tiles ahead. In closed loop, model guidance raises progress from 0.34 to 0.62 laps in 90\,s
-(perfect guidance from game memory: 0.83). On the two held-out test tracks, evaluated once, it
-generalises to a known visual theme (F1 0.42; 0.42 laps against 0.04 without guidance) but fails on
-a new one, ice, where false wrong-way alarms make the guidance worse than none. On real phone
-footage of the screen, F1 roughly halves (0.71 to 0.37); camera augmentation recovers part of it (0.43).
+tiles ahead. In closed loop on the training and validation tracks, model guidance raises progress
+from 0.34 to 0.62 laps in 90\,s (perfect guidance from game memory: 0.83). On the two held-out test
+tracks, evaluated once, it generalises to a known visual theme (0.42 laps against 0.04 without
+guidance and 0.51 with perfect guidance) but fails on a new one, ice, where false wrong-way alarms
+make the guidance worse than none. Closed-loop success follows the model's wrong-way errors, not
+its turn accuracy. On real phone footage of a training track, F1 roughly halves (0.71 to 0.37);
+camera augmentation recovers part of it (0.43).
 \end{abstract}
 
 % ---------------------------------------------------------------------------------------------
 \section{Introduction}
-Racing games are almost entirely visual. Our supervisor's young nephew, who is blind, would like to
-play Super Mario Kart; the goal of this project is a copilot that tells him, through headphones,
+Racing games are almost entirely visual. A blind child known to our supervisor would like to play
+Super Mario Kart; the goal of this project is a copilot that tells the player, through headphones,
 what the road ahead looks like and when to steer, early enough to react. The copilot must work in
-real time (60 frames per second), from pixels only, so that it can later run from a phone camera
+real time (the game runs at 60 frames per second; the copilot predicts at 15\,Hz), from pixels only, so that it can later run from a phone camera
 pointed at a screen, and its cues must be short and unambiguous for a child.
 
 We make three contributions. (i) A labelling pipeline that derives anticipatory road labels from
@@ -53,7 +55,9 @@ on tracks they have never seen. (iii) A guidance policy and a closed-loop evalua
 simulated audio-only driver races using only the copilot's messages, which measures what matters,
 whether the guidance gets a player round the track, rather than per-frame accuracy alone.
 We also test the model on real phone footage of the screen, and design the live copilot's sounds
-from blindfolded races of our own.
+from blindfolded races of our own. Our question is: \emph{can a small model learned from pixels,
+with labels derived automatically from RAM, give guidance that gets an audio-only driver around a
+track it has never seen?}
 
 \textbf{Related work.} MariFlow~\cite{mariflow} drives Super Mario Kart with a recurrent network,
 but its input is a grid read from RAM, not pixels. TensorKart~\cite{tensorkart} learns Mario Kart~64
@@ -78,7 +82,9 @@ drove 217 runs on the training tracks.
 (rejected if less than 95\,\% of it is on road) and detect its turns (heading change over an 8-tile
 window, turns below $20^\circ$ dropped). Each frame then gets, from the kart's position on this
 line: the \emph{turn class} 8, 16 and 32 tiles ahead (straight, left, right, sharp left, sharp right;
-the main target is the 16-tile horizon, about 1\,s at racing speed); a \emph{turn warning} (a turn
+a turn is a heading change of at least $15^\circ$ over 16 tiles, sharp at least $60^\circ$, scaled
+with the horizon: 7.5/$30^\circ$ at 8 tiles, 30/$120^\circ$ at 32; the main target is the 16-tile
+horizon, about 1\,s at racing speed); a \emph{turn warning} (a turn
 starts in 1--3\,s); \emph{wrong way}; the \emph{road margin} (tiles to the nearest non-road tile);
 and the \emph{bearing to the line} 8 tiles ahead (\texttt{steer\_to\_line\_8}), used for
 corrections. Labels describe the road, not the driver, so the same frame gets the same label
@@ -89,7 +95,7 @@ split before training (\cref{tab:split}): 10 training tracks, Ghost Valley~2 for
 Mario Circuit~2 (a theme seen in training) and Vanilla Lake~1 (an unseen theme, ice) for testing.
 The test tracks were not used for any choice and were evaluated once, at the end, by one script
 run on the final commit (tag \texttt{freeze-dec15}). Validation and
-test use human runs only.
+test use human runs only (test: 4 runs on Mario Circuit~2, 3 on Vanilla Lake~1).
 
 \begin{table}[t]
 \centering
@@ -111,16 +117,18 @@ Test & Mario Circuit 2, Vanilla Lake 1 & 7 human runs \\
 \section{Models}
 The input is the top half of the screen (the driver's view; the bottom half is a map), with the
 heads-up display masked, average-pooled to $56\times128$. We compare a constant baseline (M0,
-majority class), a small CNN on one frame (M1: four stride-2 convolution blocks, global pooling,
+majority class, which macro-F1 scores at 0.13), a small CNN on one frame (M1: four stride-2 convolution blocks, global pooling,
 0.25\,M parameters), the same CNN on four stacked frames (M2, which sees motion), a CNN encoder
 followed by a GRU over 8 frames (M3), and a frozen ImageNet ResNet-18 with a trained head (M4).
 All targets are heads on one shared encoder, trained jointly (cross-entropy with inverse-frequency
 class weights for the turn classes, binary cross-entropy for warning and wrong way, smooth-L1 losses for
-the regressions, such as the turn angles and the bearing to the line). Training uses AdamW (learning rate $10^{-3}$), a cosine schedule, batch 128,
-8 epochs, and horizontal mirroring with probability 0.5 (which swaps left and right labels).
-The final model, \texttt{m2-final}, is M2; \texttt{m2-cam} is M2 trained with a synthetic camera degradation (perspective warp, blur, moir\'e, glare and
+the regressions, such as the turn angles and the bearing to the line). Training uses AdamW (learning rate $10^{-3}$, weight decay $10^{-4}$), a cosine
+schedule, batch 128, 8 epochs, at most 15 runs per track, and horizontal mirroring with probability 0.5 (which swaps left and right labels).
+The final model, \texttt{m2-final}, is M2; \texttt{m2-cam-final} is M2 trained with a synthetic camera degradation (perspective warp, blur, moir\'e, glare and
 colour shifts) with probability 0.5, to prepare for a phone camera. We select models on macro-F1 of the
-16-tile turn class, which weights the rare sharp turns as much as straight road.
+16-tile turn class, which weights the rare sharp turns as much as straight road. Scores are at the
+last epoch unless stated; the exported models used in closed loop, on the camera and on the test
+tracks are the best-epoch checkpoints.
 
 % ---------------------------------------------------------------------------------------------
 \section{Guidance and closed-loop evaluation}
@@ -147,23 +155,27 @@ and the model's guidance, each with speech only or with tones.
 predicted steering angles were about $3\times$ smaller than the true ones, and it flagged wrong way
 on 36\,\% of steps. We therefore scale the predicted bearing by 3 and require a wrong-way
 probability above 0.9 (chosen in closed loop on training and validation tracks: +0.12 laps,
-paired over seeds). Testing the copilot ourselves also exposed two policy problems: ``straight''
-could come just before the next turn, and a turn that followed another got no spoken warning. We
-now say ``straight'' only after 0.5\,s of straight road and speak a turn that got no warning
-(+0.14 laps for model guidance with tones).
+paired over seeds). Testing the copilot ourselves led to two policy fixes: ``straight'' only after
+0.5\,s of straight road, and a turn with no advance warning is spoken (+0.14 laps, model with tones).
 
 % ---------------------------------------------------------------------------------------------
 \section{Results}
 \textbf{Perception.} \Cref{tab:offline} reports macro-F1 at 16 tiles. With leave-one-track-out
-cross-validation over the 11 training and validation tracks, M2 reaches 0.42 on average on a track it
-has never seen, against 0.76 on known tracks driven by a new player: the gap comes from the variety
-of tracks, not from the player. The worst track, Choco Island~1 (0.11), has a road and off-road of
-the same brown dirt; the model trained with it predicts all five classes there. On the validation
-track, the architectures and data variants are within single-seed noise ($\pm0.03$) of each other:
-more frames, a recurrent model or a pretrained encoder do not help, and neither did training on
-all 53 human training runs instead of 27 (0.344 vs 0.342), which also did worse in closed loop. On the validation track, the camera augmentation costs nothing on clean
-frames and removes most of the drop under synthetic degradation ($-4\,\%$ vs $-27\,\%$); a real
-camera tells a less favourable story (below).
+cross-validation over the 11 training and validation tracks, M2 reaches 0.42 on a track it has never seen
+(unweighted mean over tracks, which have 1 to 23 human runs each), against 0.76 on known tracks
+driven by a new player (M2 trained on everything except one team member's 12 Bowser Castle runs,
+scored on them): the gap comes from the variety of tracks, not from the player. On the worst track,
+Choco Island~1 (0.11), road and off-road are the same brown dirt: the held-out model predicts
+``straight'' everywhere, while \texttt{m2-final}, which trained on it, predicts all five classes, so
+the failure is generalisation, not the labels. On the validation track, the architectures and data
+variants score within 0.03 of each other, which one seed and one validation track cannot separate.
+M3 scores highest (0.36 vs 0.33), but we keep M2: it is simpler, and it is the model we
+cross-validated and ran in closed loop. Without bot data (45 human runs) M2 scores 0.34: the bot
+runs have no measurable effect, though the number of samples changes with them. Training on all 53
+human training runs instead of 27 gives 0.344 vs 0.342 (best epoch) and did worse in closed loop.
+On the validation track, the camera augmentation costs nothing on clean frames and removes most of
+the drop under synthetic degradation ($-4\,\%$ vs $-27\,\%$); a real camera tells a less
+favourable story (below).
 
 \textbf{Test tracks.} On Mario Circuit~2, whose visual theme appears in training, \texttt{m2-final}
 reaches 0.42, exactly its cross-validation average on unseen tracks, against 0.12 for always
@@ -171,24 +183,25 @@ predicting ``straight''; the bearing to the line has the right side 84\,\% of th
 guidance uses it. On Vanilla Lake~1, the only track with ice, it scores 0.13, barely above the
 constant (0.10), and its predicted turn angles are off by $99^\circ$ on average: like Choco
 Island~1 in cross-validation, a theme the model has never seen defeats it. The human test runs
-contain no wrong-way driving, so wrong-way F1 cannot be measured there.
+contain no wrong-way driving, so wrong-way F1 cannot be measured there. In closed loop, where the
+driver does go the wrong way, the model's wrong-way output agrees with the game's on 86\,\% of
+steps on the training and validation tracks, 77\,\% on Mario Circuit~2 and 54\,\% on Vanilla Lake~1.
 
 \textbf{Real phone camera.} To test the synthetic degradation against a real camera, we filmed
 the screen with an iPhone during one recorded run, registered the screen from its four corners
-(homography) and aligned the clip to the replayed run by matching frame content (the emulator ran
-at 58.7 rather than 60\,fps while recording, so the time map is piecewise linear, checked frame by
-frame: median error 0.35 frames). Every phone frame thus gets the exact label of its emulator frame,
+(homography) and aligned the clip to the replayed run by matching frame content (piecewise linear in time, as the emulator ran at 58.7\,fps; median error 0.35 frames). Every phone frame thus gets the exact label of its emulator frame,
 and models are scored on the same 1346 samples in three versions: clean, phone and synthetic. On
 the phone frames F1@16 drops from 0.71 to 0.37 for \texttt{m2-final} and from 0.65 to 0.43 for
-\texttt{m2-cam}: the augmentation helps on turns, but not everywhere (warning F1 0.48 vs 0.53).
+\texttt{m2-cam-final}: the augmentation helps on turns, but not everywhere (warning F1 0.48 vs 0.53).
 Our synthetic degradation is harsher than the phone for \texttt{m2-final} (0.33) but much milder
-for \texttt{m2-cam} (0.57), so it overstates the robustness of the model trained on it. This is one
+for \texttt{m2-cam-final} (0.57), so it overstates the robustness of the model trained on it. This is one
 clip, on Mario Circuit~1, a training track for both models: a seen-track result only.
 
 \begin{table}[t]
 \centering
 \caption{Offline results, macro-F1 of the turn class 16 tiles ahead (5 classes). LOTO:
-leave-one-track-out over 11 tracks, mean $\pm$ std. One seed.}
+leave-one-track-out over 11 tracks, mean $\pm$ std. One seed. Last epoch, except the camera and
+test rows (best-epoch exported models).}
 \label{tab:offline}
 \begin{tabular}{@{}lc@{}}
 \toprule
@@ -198,7 +211,7 @@ M0 constant & 0.13 \\
 M2, unseen track (LOTO) & 0.42 $\pm$ 0.12 \\
 M2, known tracks, new player & 0.76 \\
 \midrule
-Validation (Ghost Valley 2): M1 / M2 / M3 / M4 & 0.33 / 0.33 / 0.36 / 0.33 \\
+Val.\ (Ghost Valley 2): M1 / M2 / M3 / M4 & 0.33 / 0.33 / 0.36 / 0.33 \\
 M2 with camera augmentation, clean / degraded & 0.36 / 0.35 \\
 M2 without it, clean / degraded & 0.34 / 0.25 \\
 \midrule
@@ -210,23 +223,23 @@ Test, always ``straight'' & 0.12 / 0.10 \\
 
 \textbf{Closed loop.} \Cref{tab:closed} shows progress for each condition. Without guidance the
 driver goes straight into the first wall: 0.34 laps, mostly on the two Ghost Valley tracks where
-going straight goes a long way. The model's guidance roughly doubles progress (0.62 with tones,
-+0.29 over no guidance, better in 82\,\% of paired runs) but stays below perfect perception (0.83):
-a bit more than half of the gain the oracle obtains. Tones help both the oracle (+0.09) and the model
-(+0.06): a beep lasts 0.1\,s against about 1\,s for a spoken word, so the driver reacts earlier.
+going straight goes a long way. On these tracks, 10 of them training tracks on which the calibration was
+tuned, the model's guidance roughly doubles progress (0.62 with tones, +0.29 over no guidance,
+better in 54 of 66 paired runs, sign test $p<10^{-8}$) but stays below perfect perception (0.83):
+more than half (57\,\%) of the gain the oracle obtains. Tones help both the oracle (+0.09) and the
+model (+0.06): a beep lasts 0.1\,s against about 1\,s for a spoken word, and since the simulated
+driver acts only once a message ends, this gain holds under that assumption.
 The model's guidance also leaves the driver going the wrong way more often (30\,\% vs 18\,\% of
 the time with tones).
 
 \textbf{Where the model loses.} Per track, the gap between model and perfect guidance (with
 tones) ranges from none (Choco Island~1, Donut Plains~2 and Ghost Valley~2, where the model does
 as well or slightly better) to half a lap (Mario Circuit~1 and Bowser Castle~1: 0.47 vs 0.99 and
-0.24 vs 0.75). Two differences explain most of it. First, the model announces turns late: it
-gives few spoken advance warnings (0.2--4 per minute, against 3--5 for the oracle; under 0.5
-on the Bowser Castle and Ghost Valley tracks), so most turns are only signalled at the last
-moment, and its turn-now cues come 2--4 times as often as the oracle's, because its predicted turn
-flickers. Second, the driver goes the wrong way more often with the model (up to 50\,\% of the time
+0.24 vs 0.75). Two differences explain most of it. First, the model announces turns late: few
+advance warnings (0.2--4 per minute, against 3--5 for the oracle), and 2--4 times as many turn-now
+cues, because its predicted turn flickers. Second, the driver goes the wrong way more often with the model (up to 50\,\% of the time
 on Mario Circuit~1, against 25\,\% with the oracle). Across the 11 tracks the gap follows this
-extra wrong-way time (correlation 0.67), not the agreement between the model's turn class and the
+extra wrong-way time (correlation 0.67, $p=0.02$), not the agreement between the model's turn class and the
 oracle's ($-0.01$), which suggests that recovering after a mistake matters more than reading
 each turn right.
 
@@ -236,13 +249,16 @@ perfect guidance (0.51). On Vanilla Lake~1 it gives almost nothing but ``wrong w
 every 3\,s (its cool-down), so the driver keeps turning round, sometimes ending behind the start
 line: 0.09 laps, against 0.35 without guidance. Speech and tones give the same result there,
 because the wrong-way cue is spoken in both. Over both test tracks: 0.25 $\pm$ 0.05 laps with
-the model and tones, 0.98 $\pm$ 0.14 with perfect guidance, 0.19 without guidance.
+the model and tones, 0.98 $\pm$ 0.14 with perfect guidance, 0.19 without guidance: the model closes
+about 8\,\% of the gap between no guidance and perfect guidance, 81\,\% on Mario Circuit~2, and it
+hurts on Vanilla Lake~1.
 
 \begin{table}[t]
 \centering
 \caption{Closed loop: progress in laps in 90\,s (mean $\pm$ s.e. over 6 seeds), simulated
 audio-only driver, \texttt{m2-final}. Train/val: 11 tracks. Test: Mario Circuit 2 (MC2) and
-Vanilla Lake 1 (VL1), run once at the freeze; no guidance is deterministic (one run).}
+Vanilla Lake 1 (VL1), run once at the freeze (s.e.\ over seeds 0.03--0.08 with the model, 0.09--0.19 with the oracle);
+no guidance is deterministic (one run).}
 \label{tab:closed}
 \begin{tabular}{@{}lccc@{}}
 \toprule
@@ -260,63 +276,61 @@ Oracle, tones & 0.83 $\pm$ 0.02 & 0.51 & 1.46 \\
 \begin{figure*}[t]
 \centering
 \includegraphics[width=\textwidth]{figures/closed_loop_MarioCircuit1.pdf}
-\caption{Closed loop on Mario Circuit~1 (a training track): the simulated audio-only driver in
-90\,s, same seed (0) in all three runs, \texttt{m2-final} with tones in the middle. Markers show
-where each message started. Without guidance the driver goes straight into the first wall. With the
-model's guidance it takes the first turn, then loses the road and is sent round in loops by
-contradicting turn cues and wrong-way alarms; with perfect guidance it completes more than a lap,
-often off the road but almost always heading the right way. Over 6 seeds on this track: 0.07, 0.47 and
-0.99 laps. Reproduce: \texttt{scripts/figure\_closed\_loop.py}.}
+\caption{Closed loop on Mario Circuit~1 (a training track), seed 0, 90\,s; markers show where each
+message started. Without guidance the driver hits the first wall; with the model's guidance (tones)
+it takes the first turn, then is sent round in loops by contradicting turn cues and wrong-way alarms;
+with perfect guidance it completes more than a lap. Over 6 seeds: 0.07, 0.47 and 0.99 laps.}
 \label{fig:closed}
 \end{figure*}
 
 \Cref{fig:closed} shows one run of each on Mario Circuit~1.
 
-\textbf{The live copilot.} The copilot runs at 60\,fps on a laptop: one prediction takes 1\,ms on
-CPU. It can read a phone used as a webcam instead of the emulator frames; a guided setup screen
-lets a helper take a photo of the screen and click its corners, and checks the match live. In this
-camera mode the race events, the kart's speed and wrong way still come from the game's memory,
-and so do the steering ticks below unless they are taken from the model. Following our
-supervisor's advice, every cue is a short clip in Mario's voice (English or Swedish), and a cue
-with a side plays in that ear only. \todo{demo video link}
+\textbf{The live copilot.} The copilot runs at 60\,fps on a laptop (one prediction: 1\,ms on CPU),
+from the emulator frames or from a phone used as a webcam, set up by a helper on a guided screen. In
+camera mode the race events, the kart's speed and wrong way still come from the game's memory, as do
+the steering ticks below unless taken from the model. Following our supervisor's advice, every cue
+is a clip in Mario's voice (English or Swedish), and a cue with a side plays in that ear only.
+\todo{demo video link}
 
-\textbf{Sound design for a blind player.} Playing blindfolded ourselves showed that words are too
-slow for steering corrections, so the live copilot can replace them with two continuous sounds
-(live only; they are not the closed-loop tones above and were not evaluated with the model).
-\emph{Ticks}, like a parking sensor, play in the ear of the side to steer to, faster and higher the
-further the kart points from the line 8 tiles ahead; off the road, a low \emph{hum} plays on the
-road's side. From logged key presses, the player presses an arrow about 0.55\,s after a tick and lets
-go about 0.9\,s after the last one, so the kart over-turned: the ticks now remember those not yet acted
-on and only ask for the turn still needed. A simulated driver reacting 0.45--0.65\,s late is then off
-the road 28\,\% of the time instead of 50\,\% (1.64 to 2.54 laps, 3 training tracks; 29 to 21\,\% on
-5 other tracks), but with the player's own timings the gain shrinks to 53 to 45\,\%, and it did not
-show in a live race (44 to 46\,\%). Ticks against the bend (52\,\% of those in bends in one race
-driven with eyes open) are now silent unless the kart points more than $35^\circ$ too far. These
-options are off by default, so the policy evaluated above is unchanged.
+\textbf{Sound design for a blind player.} Playing blindfolded showed that words are too slow for
+steering corrections, so the live copilot can replace them with \emph{ticks}, like a parking sensor,
+in the ear of the side to steer to, faster the further the kart points from the line, and a
+\emph{hum} on the road's side when off it (live only, not evaluated with the model). Logged key
+presses showed the player reacting 0.55\,s after a tick and letting go 0.9\,s after the last, so the
+ticks now count the ones not yet acted on. A simulated driver reacting 0.45--0.65\,s late is then off
+the road 28\,\% of the time instead of 50\,\%, but with the player's own timings only 45\,\% instead
+of 53\,\%, and a live race showed no gain (46 vs 44\,\%). These options are off by default, so the
+policy evaluated above is unchanged.
 
-\textbf{Blindfolded races.} Team members played 5-lap races blindfolded with these sounds. All cues
-came from the game's memory, so the races test the sound design with perfect perception, not the
-model. Every race was finished, in 125--243\,s (114\,s with eyes open on Donut Plains~1), but off
-the road 44--53\,\% of the time against 7\,\% with eyes open. This is a pilot: sighted adults who
-know the tracks, one race per condition, ``after'' played after ``before''; time off the road fell
-on Donut Plains~1 (53 to 47\,\%) but not on Mario Circuit~1 (44\,\%).
+\textbf{Blindfolded races.} Team members finished every 5-lap race blindfolded with these sounds,
+in 125--243\,s (114\,s with eyes open on Donut Plains~1), but off the road 44--53\,\% of the time
+against 7\,\%. All cues came from the game's memory, so this tests the sound design, not the model,
+and it is a pilot: sighted adults who know the tracks, one race per condition.
 
 % ---------------------------------------------------------------------------------------------
 \section{Discussion and limitations}
-The closed loop shows that useful guidance does not require perfect perception, but a gap to the
-oracle remains, mostly from late turn announcements and slow recovery after a mistake. The simulated driver is the main limitation of this evaluation: it
-reacts to every message the same way, never learns the track, and its absolute numbers say little
-about a real child; they compare guidance variants fairly. All results use one training seed; the
-calibration and policy changes were chosen on training and validation tracks, so only the test
-tracks give unbiased numbers. The test result shows the main weakness: on a visual theme absent
-from training the model does not just miss turns, it raises false wrong-way alarms, and a
-copilot that confidently says the wrong thing is worse than silence. A deployed copilot would need
-a confidence check (e.g.\ staying quiet when its predictions flicker) and training data covering
-every theme of the game. 70\,\% of the training samples come from the bot. The real camera halves
-turn F1 on one clip of a training track, and our synthetic degradation does not predict it; a
-held-out-track clip and augmentation fitted to real phone frames are the next steps. Future work:
-test with blind players, train on more tracks and players, and drive the live copilot from the
-camera alone.
+Our question gets a split answer: on a track with a known visual theme, guidance learned from
+pixels gets the simulated driver around (81\,\% of the oracle's gain on Mario Circuit~2), on a new
+theme it does not. On training tracks useful guidance does not require perfect perception, but a
+gap to the oracle remains, mostly from late turn announcements and slow recovery after a mistake.
+\textbf{Main lesson.} The closed-loop gap follows the model's wrong-way errors, not its turn
+accuracy, and on ice false wrong-way alarms made the guidance worse than none. F1@16, the metric we
+selected models on, therefore does not predict whether the guidance works: a copilot that
+confidently says the wrong thing is worse than silence.
+\textbf{Limitations.} The simulated driver reacts to every message the same way and never learns
+the track; its absolute numbers say little about a real child, but they compare guidance variants
+fairly. All results use one training seed, and models were selected on one, hard, validation
+track. The calibration and policy were tuned on training and validation tracks, so only the test
+tracks give unbiased numbers, and the test runs contain no wrong-way driving. Labels depend on one
+reference lap per track. The live player was a sighted team member, blindfolded and familiar with
+the tracks, and the live camera mode still reads speed and wrong way from RAM, so the
+``pixels only'' goal is not reached yet. The real camera halves turn F1 on one clip of a training
+track, and our synthetic degradation does not predict it.
+\textbf{Next steps}, in order: data for every visual theme; a confidence check that keeps quiet on
+uncertain wrong-way predictions; model selection in closed loop or on wrong-way precision rather
+than F1@16; fine-tuning on real phone frames, which our alignment labels for free; speed and lap
+events from the image instead of RAM; several seeds; and a study with blind players, with ethics
+approval.
 
 % ---------------------------------------------------------------------------------------------
 \section*{Ethical risks}
@@ -327,11 +341,9 @@ frustration, which matters for a young player who may give up on games; the copi
 not designed or tested for any real-world navigation and must not be used for it. Our evidence of
 usefulness also comes from a simulated driver and blindfolded sighted team members, not from blind players: before the copilot is given
 to a child it should be tried with blind players and their families, with an adult present and the
-volume kept moderate for headphone use. The recordings contain only the game's buttons and memory,
-with no personal data, and were made by the team. The game ROM is used with our supervisor's
-approval and is not distributed. The character voice clips were generated with a text-to-speech
-service for private use with one child; they imitate a commercial character and are not included in
-the code or published.
+volume kept moderate for headphone use. The recordings hold only game buttons and memory, no
+personal data. We do not distribute the ROM: each of us used a legally owned copy, with our
+supervisor's approval. The character voice clips imitate a commercial character and are not published.
 
 \bibliographystyle{IEEEtran}
 \begin{thebibliography}{9}
