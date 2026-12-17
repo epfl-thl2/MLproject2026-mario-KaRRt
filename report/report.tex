@@ -17,7 +17,7 @@
 
 \author{
   \IEEEauthorblockN{Kenza OUDRHIRI, Rita NAIMI, Rihab BELMEKKI}
-  \IEEEauthorblockA{EPFL, CS-433 Machine Learning, Project 2 Prof. Ola Svensson}
+  \IEEEauthorblockA{EPFL, CS-433 Machine Learning, Project 2, Prof. Ola Svensson}
 }
 
 \maketitle
@@ -52,6 +52,8 @@ scripted bot simply drive. (ii) Vision models that predict these labels from the
 on tracks they have never seen. (iii) A guidance policy and a closed-loop evaluation in which a
 simulated audio-only driver races using only the copilot's messages, which measures what matters,
 whether the guidance gets a player round the track, rather than per-frame accuracy alone.
+We also test the model on real phone footage of the screen, and design the live copilot's sounds
+from blindfolded races of our own.
 
 \textbf{Related work.} MariFlow~\cite{mariflow} drives Super Mario Kart with a recurrent network,
 but its input is a grid read from RAM, not pixels. TensorKart~\cite{tensorkart} learns Mario Kart~64
@@ -66,7 +68,7 @@ players, with a citation}
 integration (RAM addresses for kart position, heading, speed, lap and surface). A recording stores
 the start state and the buttons of every frame; because the emulator is deterministic, frames are
 re-rendered later at 15\,Hz by replaying the buttons, with a checksum to detect divergence. Two team
-members drove 77 human runs (7 of them on the test tracks), and a scripted bot (a RAM
+members drove 77 human runs (7 of them on the test tracks, 11 on two tracks without a reference line), and a scripted bot (a RAM
 autopilot with varied settings and deliberate mistakes, such as late turns and drifting off the line)
 drove 217 runs on the training tracks.
 
@@ -89,7 +91,7 @@ test use human runs only.
 
 \begin{table}[t]
 \centering
-\caption{Frozen split. Samples are 15\,Hz frames; 70\,\% of the training samples come from the bot. \todo{update counts}}
+\caption{Frozen split. Samples are 15\,Hz frames; 27 of the 143 training runs are human, and 70\,\% of the training samples come from the bot.}
 \label{tab:split}
 \small
 \begin{tabular}{@{}lp{2.6cm}l@{}}
@@ -114,7 +116,7 @@ All targets are heads on one shared encoder, trained jointly (cross-entropy with
 class weights for the turn classes, binary cross-entropy for warning and wrong way, smooth-L1 losses for
 the regressions, such as the turn angles and the bearing to the line). Training uses AdamW (learning rate $10^{-3}$), a cosine schedule, batch 128,
 8 epochs, and horizontal mirroring with probability 0.5 (which swaps left and right labels).
-\texttt{m2-cam} adds a synthetic camera degradation (perspective warp, blur, moir\'e, glare and
+The final model, \texttt{m2-final}, is M2; \texttt{m2-cam} is M2 trained with a synthetic camera degradation (perspective warp, blur, moir\'e, glare and
 colour shifts) with probability 0.5, to prepare for a phone camera. We select models on macro-F1 of the
 16-tile turn class, which weights the rare sharp turns as much as straight road.
 
@@ -157,8 +159,9 @@ of tracks, not from the player. The worst track, Choco Island~1 (0.11), has a ro
 the same brown dirt; the model trained with it predicts all five classes there. On the validation
 track, the architectures and data variants are within single-seed noise ($\pm0.03$) of each other:
 more frames, a recurrent model or a pretrained encoder do not help, and neither did training on
-all 53 human training runs instead of 27 (0.344 vs 0.342), which also did worse in closed loop. The camera augmentation costs nothing on clean
-frames and removes most of the drop under synthetic degradation ($-4\,\%$ vs $-27\,\%$).
+all 53 human training runs instead of 27 (0.344 vs 0.342), which also did worse in closed loop. On the validation track, the camera augmentation costs nothing on clean
+frames and removes most of the drop under synthetic degradation ($-4\,\%$ vs $-27\,\%$); a real
+camera tells a less favourable story (below).
 
 \textbf{Test tracks.} On Mario Circuit~2, whose visual theme appears in training, \texttt{m2-final}
 reaches 0.42, exactly its cross-validation average on unseen tracks, against 0.12 for always
@@ -167,6 +170,7 @@ guidance uses it. On Vanilla Lake~1, the only track with ice, it scores 0.13, ba
 constant (0.10), and its predicted turn angles are off by $99^\circ$ on average: like Choco
 Island~1 in cross-validation, a theme the model has never seen defeats it. The human test runs
 contain no wrong-way driving, so wrong-way F1 cannot be measured there.
+
 \textbf{Real phone camera.} To test the synthetic degradation against a real camera, we filmed
 the screen with an iPhone during one recorded run, registered the screen from its four corners
 (homography) and aligned the clip to the replayed run by matching frame content (the emulator ran
@@ -206,7 +210,7 @@ Test, always ``straight'' & 0.12 / 0.10 \\
 driver goes straight into the first wall: 0.34 laps, mostly on the two Ghost Valley tracks where
 going straight goes a long way. The model's guidance roughly doubles progress (0.62 with tones,
 +0.29 over no guidance, better in 82\,\% of paired runs) but stays below perfect perception (0.83):
-about two thirds of the gain the oracle obtains. Tones help both the oracle (+0.09) and the model
+a bit more than half of the gain the oracle obtains. Tones help both the oracle (+0.09) and the model
 (+0.06): a beep lasts 0.1\,s against about 1\,s for a spoken word, so the driver reacts earlier.
 The model's guidance also leaves the driver going the wrong way more often (30\,\% vs 18\,\% of
 the time with tones).
@@ -269,29 +273,31 @@ often off the road but almost always heading the right way. Over 6 seeds on this
 \textbf{The live copilot.} The copilot runs at 60\,fps on a laptop: one prediction takes 1\,ms on
 CPU. It can read a phone used as a webcam instead of the emulator frames; a guided setup screen
 lets a helper take a photo of the screen and click its corners, and checks the match live. In this
-camera mode the kart's speed and wrong way still come from the game's memory. Following our
+camera mode the race events, the kart's speed and wrong way still come from the game's memory,
+and so do the steering ticks below unless they are taken from the model. Following our
 supervisor's advice, every cue is a short clip in Mario's voice (English or Swedish), and a cue
 with a side plays in that ear only. \todo{demo video link}
 
 \textbf{Sound design for a blind player.} Playing blindfolded ourselves showed that words are too
-slow for steering corrections, so we replaced them with two continuous sounds. \emph{Ticks}, like a
-parking sensor, play in the ear of the side to steer to, faster and higher the further the kart
-points from the line 8 tiles ahead, and stop when it points along it; off the road, a low
-\emph{hum} plays on the road's side. Two problems came from the player's reaction time, which we
-measured from logged key presses: the arrow is pressed about 0.55\,s after a tick and released
-0.9\,s after the last one, so the kart over-turned. The ticks now remember the ones not yet acted
-on, predict the turn they will still cause, and only ask for the rest; with a simulated driver
-reacting 0.45--0.65\,s late, time off the road drops from 50\,\% to 28\,\% (2.54 vs 1.64 laps, 3 training
-tracks) and from 29\,\% to 21\,\% on 5 tracks not used for tuning. In bends, 52\,\% of the ticks of
-one race were in the ear opposite to the bend; we now keep them silent unless the kart is more
-than $35^\circ$ too far, as the player had found them confusing (neutral in simulation). We tried and
-removed a note warning of sharp bends (no effect with real timings), a speed limit cue and a
-driving aid that ignored excess steering (off road 8\,\% vs 44\,\% live, but it changes the game).
-In our live races all cues came from the game's memory, not the model, so they test the sound design
-with perfect perception. They are also a pilot: one player, one race per condition, ``after''
-played after ``before''; time off the road fell on Donut Plains~1 (53 to 47\,\%) but not on Mario
-Circuit~1 (44\,\%). The default policy evaluated above is unchanged by these options (132 of 132
-closed-loop runs identical).
+slow for steering corrections, so the live copilot can replace them with two continuous sounds
+(live only; they are not the closed-loop tones above and were not evaluated with the model).
+\emph{Ticks}, like a parking sensor, play in the ear of the side to steer to, faster and higher the
+further the kart points from the line 8 tiles ahead; off the road, a low \emph{hum} plays on the
+road's side. From logged key presses, the player presses an arrow about 0.55\,s after a tick and lets
+go about 0.9\,s after the last one, so the kart over-turned: the ticks now remember those not yet acted
+on and only ask for the turn still needed. A simulated driver reacting 0.45--0.65\,s late is then off
+the road 28\,\% of the time instead of 50\,\% (1.64 to 2.54 laps, 3 training tracks; 29 to 21\,\% on
+5 other tracks), but with the player's own timings the gain shrinks to 53 to 45\,\%, and it did not
+show in a live race (44 to 46\,\%). Ticks against the bend (52\,\% of those in bends in one race
+driven with eyes open) are now silent unless the kart points more than $35^\circ$ too far. These
+options are off by default, so the policy evaluated above is unchanged.
+
+\textbf{Blindfolded races.} Team members played 5-lap races blindfolded with these sounds. All cues
+came from the game's memory, so the races test the sound design with perfect perception, not the
+model. Every race was finished, in 125--243\,s (114\,s with eyes open on Donut Plains~1), but off
+the road 44--53\,\% of the time against 7\,\% with eyes open. This is a pilot: sighted adults who
+know the tracks, one race per condition, ``after'' played after ``before''; time off the road fell
+on Donut Plains~1 (53 to 47\,\%) but not on Mario Circuit~1 (44\,\%).
 
 % ---------------------------------------------------------------------------------------------
 \section{Discussion and limitations}
@@ -317,7 +323,7 @@ the screen, so a false alarm is followed, as the test track showed: on an unseen
 wrong-way alarms sent our simulated driver backwards. In a game the harm is a lost race and
 frustration, which matters for a young player who may give up on games; the copilot is
 not designed or tested for any real-world navigation and must not be used for it. Our evidence of
-usefulness also comes from a simulated driver, not from blind players: before the copilot is given
+usefulness also comes from a simulated driver and blindfolded sighted team members, not from blind players: before the copilot is given
 to a child it should be tried with blind players and their families, with an adult present and the
 volume kept moderate for headphone use. The recordings contain only the game's buttons and memory,
 with no personal data, and were made by the team. The game ROM is used with our supervisor's
