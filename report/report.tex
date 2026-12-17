@@ -17,7 +17,7 @@
 
 \author{
   \IEEEauthorblockN{Kenza OUDRHIRI, Rita NAIMI, Rihab BELMEKKI}
-  \IEEEauthorblockA{EPFL, CS-433 Machine Learning, Project 2, supervised by Prof. Ola Svensson}
+  \IEEEauthorblockA{EPFL, CS-433 Machine Learning, Project 2, supervised by Prof. Ola Svensson (THL2)}
 }
 
 \maketitle
@@ -85,7 +85,8 @@ line: the \emph{turn class} 8, 16 and 32 tiles ahead (straight, left, right, sha
 a turn is a heading change of at least $15^\circ$ over 16 tiles, sharp at least $60^\circ$, scaled
 with the horizon: 7.5/$30^\circ$ at 8 tiles, 30/$120^\circ$ at 32; the main target is the 16-tile
 horizon, about 1\,s at racing speed); a \emph{turn warning} (a turn
-starts in 1--3\,s); \emph{wrong way}; the \emph{road margin} (tiles to the nearest non-road tile);
+starts in 1--3\,s); \emph{wrong way} (the kart points more than $120^\circ$ away from the line's
+direction, or the game's own ``turned around'' flag is set); the \emph{road margin} (tiles to the nearest non-road tile);
 and the \emph{bearing to the line} 8 tiles ahead (\texttt{steer\_to\_line\_8}), used for
 corrections. Labels describe the road, not the driver, so the same frame gets the same label
 whoever drives.
@@ -317,7 +318,7 @@ the track; its absolute numbers say little about a real child, but they compare 
 fairly. All results use one training seed, and models were selected on one, hard, validation
 track. The calibration and policy were tuned on training and validation tracks, so only the test
 tracks give unbiased numbers, and the test runs contain no wrong-way driving. Labels depend on one
-reference lap per track. The live player was a sighted team member, blindfolded and familiar with
+reference lap per track. The live players were sighted team members, blindfolded and familiar with
 the tracks, and the live camera mode still reads speed and wrong way from RAM, so the
 ``pixels only'' goal is not reached yet. The real camera halves turn F1 on one clip of a training
 track, and our synthetic degradation does not predict it.
