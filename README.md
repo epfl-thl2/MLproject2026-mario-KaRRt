@@ -9,7 +9,7 @@ A real-time **audio copilot for blind players of Super Mario Kart (SNES)**. A sm
 - the distance to the road edge;
 - which way to steer back to the racing line.
 
-A rule-based policy turns these predictions into short spoken cues ("Left turn ahead", "Hard right!", "Wrong way!") and stereo tones, played in a friendly character voice.
+A rule-based policy turns these predictions into short spoken cues ("Left turn ahead", "Hard right!", "Wrong way!") and stereo tones, played in Mario's voice.
 
 **No frame is labelled by hand:** every label is computed from the emulator's memory (RAM) and a reference racing line per track.
 
@@ -25,10 +25,10 @@ The model runs in about 1 ms per frame on a laptop CPU, from the emulator's fram
 
 | | |
 |---|---|
-| 🎥 **A blindfolded player with the copilot** (Mario Circuit 1, Mario's voice, stereo tones) | *link to come* |
-| 🎥 **The same track without the copilot** | *link to come* |
-| 📷 **The setup**: a phone filming the screen, headphones, no screen for the player | *photo to come* |
-| 🖼️ **Closed loop on Mario Circuit 1**: the simulated audio-only driver with no guidance, the model's guidance and perfect guidance | [`report/figures/closed_loop_MarioCircuit1.pdf`](report/figures/closed_loop_MarioCircuit1.pdf) |
+| **A blindfolded player with the copilot** (Mario Circuit 1, Mario's voice, stereo tones) | *link to come* |
+| **The same track without the copilot** | *link to come* |
+| **The setup**: a phone filming the screen, headphones, no screen for the player | *photo to come* |
+| **Closed loop on Mario Circuit 1**: the simulated audio-only driver with no guidance, the model's guidance and perfect guidance | [`report/figures/closed_loop_MarioCircuit1.pdf`](report/figures/closed_loop_MarioCircuit1.pdf) |
 
 ---
 
