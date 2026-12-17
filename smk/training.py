@@ -167,6 +167,11 @@ def guidance_uses_side(bearing: np.ndarray, road_margin: np.ndarray) -> np.ndarr
 def evaluate(model: nn.Module, loader: DataLoader, device: torch.device, heads=HEADS) -> dict:
     """Validation metrics for every head (masked targets excluded)."""
     preds, trues = predict(model, loader, device, heads)
+    return head_metrics(preds, trues, heads)
+
+
+def head_metrics(preds: dict, trues: dict, heads=HEADS) -> dict:
+    """The metrics of ``evaluate`` from predictions and targets already computed (``predict``)."""
     metrics = {}
     for h in heads:
         p, t = preds[h.name], trues[h.name]

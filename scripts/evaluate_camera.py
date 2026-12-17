@@ -32,7 +32,7 @@ from torch.utils.data import DataLoader
 
 from smk.dataset import DEFAULT_FACTOR, IGNORE, REPO, SMKDataset, find_runs, load_run
 from smk.results import METRICS
-from smk.training import class_metrics, evaluate, load_checkpoint, load_split, pick_device, predict
+from smk.training import class_metrics, evaluate, head_metrics, load_checkpoint, load_split, pick_device, predict
 
 CKPT_DIR = REPO / "checkpoints"
 CAMERA_DIR = REPO / "data" / "camera"
@@ -105,13 +105,12 @@ def tolerant_targets(y_true: np.ndarray, y_pred: np.ndarray, run_ids: np.ndarray
 
 
 def score(model, runs, n_stack, heads, camera_p, seed, device, stride) -> dict:
-    """Metrics over ``runs`` (evaluate()) plus F1@16 within ±TOLERANCE_FRAMES."""
+    """Metrics over ``runs`` (as evaluate(), from one pass of the model) plus F1@16 within ±TOLERANCE_FRAMES."""
     dataset = SMKDataset(runs, n_stack, camera_p=camera_p)
     loader = DataLoader(dataset, batch_size=256)
-    torch.manual_seed(seed)
-    metrics = evaluate(model, loader, device, heads)
-    torch.manual_seed(seed)                       # the same degraded samples again
+    torch.manual_seed(seed)                       # repeatable degradations
     preds, trues = predict(model, loader, device, heads)
+    metrics = head_metrics(preds, trues, heads)
     head = next(h for h in heads if h.name == "turn_class_16")
     y = tolerant_targets(trues[head.name], preds[head.name], dataset.index[:, 0], dataset.index[:, 1],
                          max(1, TOLERANCE_FRAMES // stride))
