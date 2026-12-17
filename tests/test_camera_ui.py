@@ -75,7 +75,10 @@ def test_full_flow_with_retake_undo_and_wrong_order(screen):
     tick(ui)
 
     scale, rect = ui._still_rect()
-    to_window = lambda p: (rect.x + p[0] * scale, rect.y + p[1] * scale)
+
+    def to_window(p):
+        return rect.x + p[0] * scale, rect.y + p[1] * scale
+
     ui.handle(click(to_window(cam.corners[0])))
     ui.handle(click(to_window(cam.corners[3])))       # a wrong one: undo it
     ui.handle(key(pygame.K_BACKSPACE))
