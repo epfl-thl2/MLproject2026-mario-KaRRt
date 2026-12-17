@@ -491,8 +491,8 @@ CI (`.github/workflows/ci.yml`) runs both on every pull request, on Linux, witho
 
 | | Main contributions |
 |---|---|
-| **Rita Naimi** | vision models (M0–M4), training, cross-validation, steering head, camera augmentation, model export, bot recorder, data pipeline and dataset |
 | **Kenza Oudrhiri** | labels and reference lines, oracle, guidance policy and calibration, closed-loop evaluation, test evaluation and freeze, voice clips, report |
+| **Rita Naimi** | vision models (M0–M4), training, cross-validation, steering head, camera augmentation, model export, bot recorder, data pipeline and dataset |
 | **Rihab Belmekki** | live copilot and demo recording, speech, real phone camera (alignment, live camera mode, setup screen), coach mode, steering tones |
 
 - Emulator: [stable-retro](https://github.com/Farama-Foundation/stable-retro) (Farama Foundation).
