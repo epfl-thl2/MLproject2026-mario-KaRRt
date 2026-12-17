@@ -503,7 +503,7 @@ CI (`.github/workflows/ci.yml`) runs both on every pull request, on Linux, witho
 - **It does not generalise to unseen visual themes.** Choco Island 1 (brown dirt) and the ice of Vanilla Lake 1 defeat it, and false "wrong way" alarms then make the guidance worse than none. A player would need a model trained on every track they play.
 - **One training seed** for every result. Bot runs are 70 % of the training samples; validation and test use human runs only.
 - **The camera mode still reads some information from the game's memory** (section 4.2), so the copilot does not yet work from the camera alone.
-- **The live races are a pilot.** They were played by one team member, one race per condition, with the ticks, the hum and "wrong way" from the game's memory: a first test of the sound design, not evidence that it helps (on Mario Circuit 1 the time off the road stayed at 44 %).
+- **The live races are a pilot.** They were played by team members, one race per condition, with the ticks, the hum and "wrong way" from the game's memory: a first test of the sound design, not evidence that it helps (on Mario Circuit 1 the time off the road stayed at 44 %).
 - **It is a game aid only.** It is not designed or tested for any real-world navigation and must not be used for it.
 
 ---
