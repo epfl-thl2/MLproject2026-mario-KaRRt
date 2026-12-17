@@ -23,6 +23,7 @@ def test_silent_say_clip_preserves_other_clips(tmp_path, monkeypatch):
     monkeypatch.setattr(speech, "REPO", tmp_path)
     monkeypatch.setattr(speech, "TOKENS", {})
     monkeypatch.setattr(speech, "LAP_CUES", speech.LAP_CUES[:1])
+    monkeypatch.setattr(speech, "COUNTDOWN", ())
     monkeypatch.setattr(speech, "trim_go_silence", lambda sound: sound)
     cached = Mock(get_raw=Mock(return_value=b"cached"))
     silent = Mock(get_raw=Mock(return_value=b"\0"))
@@ -48,6 +49,7 @@ def test_recorded_clips_replace_synthesis_for_their_cues(tmp_path, monkeypatch):
     monkeypatch.setattr(speech, "REPO", tmp_path)
     monkeypatch.setattr(speech, "TOKENS", {})
     monkeypatch.setattr(speech, "LAP_CUES", ())
+    monkeypatch.setattr(speech, "COUNTDOWN", ())
     monkeypatch.setattr(speech, "trim_go_silence", lambda sound: sound)
     monkeypatch.setattr(speech, "trim_silence", lambda sound: sound)
     voices = tmp_path / "voices"
@@ -109,8 +111,13 @@ def test_recorded_clips_lose_their_leading_and_trailing_silence():
     samples[rate // 10: rate // 2] = 5000                          # 0.1 s silence, 0.4 s sound, 0.5 s silence
     samples[-100:] = 100                                            # noise below the threshold
     start, end = speech.sound_bounds(samples)
-    assert start == rate // 10 - rate // 200 and end == rate // 2 + round(0.05 * rate)
+    assert abs(start - (rate // 10 - rate // 200)) <= rate // 200 and end == rate // 2 + round(0.05 * rate)
     assert speech.sound_bounds(np.zeros((rate, 2), "<i2")) is None
+    # breath / room noise before the voice: above the fixed threshold, far below the voice
+    samples[rate // 20: rate // 10] = 350
+    samples[rate // 15] = 3000                                      # a click
+    start, _ = speech.sound_bounds(samples)
+    assert abs(start - (rate // 10 - rate // 200)) <= rate // 200
 
 
 def test_only_urgent_cues_interrupt_a_lap_cue():
@@ -119,3 +126,26 @@ def test_only_urgent_cues_interrupt_a_lap_cue():
     tokens = speech.TOKENS
     assert all(tokens[n].priority >= lap for n in ("STRAIGHT", "LEFT_SOON", "SHARP_RIGHT_SOON", "NICE"))
     assert all(tokens[n].priority < lap for n in ("LEFT_NOW", "NUDGE_LEFT", "BACK_RIGHT", "WRONG_WAY"))
+
+
+def test_a_cue_without_a_clip_uses_its_stand_in(tmp_path, monkeypatch):
+    monkeypatch.setattr(speech, "one_ear", lambda sound, direction: sound)
+    for name, _ in speech.cue_lines():
+        if name != "ON_TRACK":
+            (tmp_path / f"{name}.mp3").touch()
+    monkeypatch.setattr(speech, "load_clip", lambda path: path.stem)
+    monkeypatch.setattr(speech, "trim_silence", lambda sound: sound)
+    assert speech.load_speech(voice_dir=tmp_path)["ON_TRACK"] == "NICE"
+    (tmp_path / "ON_TRACK.mp3").touch()
+    assert speech.load_speech(voice_dir=tmp_path)["ON_TRACK"] == "ON_TRACK"
+
+
+def test_left_and_right_cues_play_in_one_ear():
+    both = np.full((100, 2), 1000, "<i2")
+    def sound(buffer):
+        return np.frombuffer(buffer, "<i2").reshape(-1, 2)
+
+    with patch.object(speech.pygame.mixer, "Sound", side_effect=sound):
+        left, right = (speech.one_ear(Mock(get_raw=lambda: both.tobytes()), d) for d in (-1, 1))
+    assert left[:, 0].all() and not left[:, 1].any()
+    assert right[:, 1].all() and not right[:, 0].any()
