@@ -526,7 +526,7 @@ CI (`.github/workflows/ci.yml`) runs both on every pull request, on Linux, witho
 ## 11. AI disclosure
 
 We used AI assistants during the project: **Claude Code** (Anthropic) and **Codex** (OpenAI). They helped with:
-- refactoring and testing;
+- writing, refactoring and testing code;
 - debugging;
 - drafting and editing documentation, polishing the README.
 
