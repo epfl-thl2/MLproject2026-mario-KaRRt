@@ -26,7 +26,7 @@ The model runs in about 1 ms per frame on a laptop CPU, from the emulator's fram
 | | |
 |---|---|
 | **The setup**: a phone filming the screen, headphones, no screen for the player | *video to come* |
-| **A race with the copilot**: a blindfolded player on Mario Circuit 1, guided by Mario's voice and stereo tones, including a recovery back onto the track | *video to come* |
+| **A race with the copilot**: a blindfolded player on Mario Circuit 1, guided by Mario's voice and stereo tones, including a recovery back onto the track. The cues played in the player's earphones, so the video is silent. | [video (37 s)](https://drive.google.com/file/d/11OHV2HqCa8O13VTRKpe7GFs1CBIteI8B/view) |
 
 ---
 
