@@ -21,14 +21,13 @@ The model runs in about 1 ms per frame on a laptop CPU, from the emulator's fram
 
 ## Demo
 
-<!-- TODO: replace the placeholders below with the final photos and videos (Drive or YouTube links, or files in docs/media/). -->
+<!-- TODO: add the links (Drive or YouTube) or files in docs/media/. -->
 
 | | |
 |---|---|
-| **A blindfolded player with the copilot** (Mario Circuit 1, Mario's voice, stereo tones) | *link to come* |
-| **The same track without the copilot** | *link to come* |
 | **The setup**: a phone filming the screen, headphones, no screen for the player | *photo to come* |
-| **Closed loop on Mario Circuit 1**: the simulated audio-only driver with no guidance, the model's guidance and perfect guidance | [`report/figures/closed_loop_MarioCircuit1.pdf`](report/figures/closed_loop_MarioCircuit1.pdf) |
+| **A good race with the copilot**: a blindfolded player on Mario Circuit 1, guided by Mario's voice and stereo tones | *video to come* |
+| **A recovery with the copilot**: off the road or the wrong way, the player follows the cues back onto the track | *video to come* |
 
 ---
 
