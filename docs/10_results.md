@@ -92,7 +92,22 @@ Same frames and degradation seed for both models (best-epoch checkpoints, `scrip
 | `m2-final` | 0.342 | 0.251 | −27 % |
 | `m2-cam-final` | 0.364 | 0.350 | −4 % |
 
-Real phone footage is not evaluated yet.
+Real phone footage: see the next section.
+
+## Real phone camera (Mario Circuit 1)
+
+One phone clip (iPhone 15 Pro Max) of a human run on Mario Circuit 1, a **training track for both models**, aligned frame by frame to the replayed run (`scripts/align_camera.py`; median error 0.35 frames) and scored on the same 1,346 samples in three conditions (`scripts/evaluate_camera.py … --runs`, best-epoch exports).
+
+| Model | Frames | F1@16 | F1@16 ±4 frames | Warning F1 | Road-margin MAE (tiles) |
+|---|---|---|---|---|---|
+| `m2-final` | clean | 0.706 | 0.815 | 0.735 | 0.96 |
+| `m2-final` | phone | 0.368 | 0.439 | 0.533 | 1.44 |
+| `m2-final` | synthetic | 0.329 | 0.399 | 0.431 | 2.36 |
+| `m2-cam-final` | clean | 0.645 | 0.748 | 0.706 | 0.77 |
+| `m2-cam-final` | phone | 0.434 | 0.527 | 0.483 | 2.60 |
+| `m2-cam-final` | synthetic | 0.574 | 0.675 | 0.655 | 0.87 |
+
+Reading: a real phone camera roughly halves F1@16, even on a known track. Camera augmentation helps on turns (0.434 vs 0.368) at a cost on clean frames (0.645 vs 0.706), and not on every output (warning F1 and road margin are better without it). The synthetic degradation is harsher than the real phone for `m2-final` but much milder for `m2-cam-final` (0.574 vs 0.434), so synthetic results overstate the camera robustness of the augmented model. The clip has no wrong-way driving and no clip of an unseen track exists, so this is a seen-track result only.
 
 ## Closed loop (`m2-final`, 1 seed, 90 s per episode)
 

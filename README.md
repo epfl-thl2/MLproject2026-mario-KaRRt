@@ -15,7 +15,7 @@ A rule-based policy turns these predictions into short spoken cues ("Left turn a
 
 The model runs in about 1 ms per frame on a laptop CPU, from the emulator's frames or from a phone camera filming the screen.
 
-> **Report:** [`report/report.pdf`](report/report.pdf) · **All results:** [`docs/10_results.md`](docs/10_results.md) · **Frozen evaluation:** git tag [`freeze-dec15`](../../releases/tag/freeze-dec15)
+> **Report:** [`report/`](report/) (LaTeX; build it with `cd report && latexmk -pdf report.tex`) · **All results:** [`docs/10_results.md`](docs/10_results.md) · **Frozen evaluation:** git tag [`freeze-dec15`](../../releases/tag/freeze-dec15)
 
 ---
 
@@ -43,7 +43,9 @@ All numbers use the final model **`m2-final`** (a CNN on 4 stacked frames) and o
 | Known tracks, new player | **0.76** |
 | Test, Mario Circuit 2 (visual theme seen in training) | **0.42** (always "straight": 0.12) |
 | Test, Vanilla Lake 1 (new theme: ice) | 0.13 (always "straight": 0.10) |
-| Synthetic camera damage: drop without / with camera augmentation | −27 % / −4 % |
+| Real phone camera, `m2-final`: clean → phone frames (one clip, Mario Circuit 1, a training track) | 0.71 → 0.37 |
+| Real phone camera, `m2-cam-final` (camera augmentation): clean → phone (synthetic damage) | 0.65 → 0.43 (0.57) |
+| Synthetic camera damage (Ghost Valley 2): drop without / with camera augmentation | −27 % / −4 % |
 
 **Closed loop.** Laps completed in 90 s by a simulated driver that only hears the guidance, mean over 6 seeds.
 
@@ -58,6 +60,7 @@ All numbers use the final model **`m2-final`** (a CNN on 4 stacked frames) and o
 **What it means:**
 - The model helps a lot on tracks whose look it knows. On training tracks its guidance closes about 57 % of the gap between no guidance and perfect guidance.
 - It fails on a visual theme it has never seen. On ice (Vanilla Lake 1), false "wrong way" alarms make it worse than no guidance.
+- A real phone camera roughly halves the F1, even on a known track. Camera augmentation helps on turns, but our synthetic damage overstates how robust it makes the model (0.57 on synthetic damage vs 0.43 on the real phone).
 - More frames, a recurrent model, a pretrained encoder, bot data and more training tracks all score within noise of each other on the validation track.
 
 Details, ablations and limitations: [`docs/10_results.md`](docs/10_results.md) and the report.
@@ -168,7 +171,7 @@ Recordings and model files are not in git. They are on the [team's Google Drive]
 | All recorded runs (75 human, 217 bot), as raw recordings | [`dataset-dec13`](https://drive.google.com/drive/folders/1BLJcDRhxvaJk5O6ydr5iMYxegedmi1X3): `smk_raw_human_dec13.tar.gz`, `smk_raw_bot_dec13.tar.gz` | the repository root (the archives contain `data/raw/…`) |
 | Rendered frames of 23 Mario Circuit 1 runs from Nov 24 (they can no longer be replayed) | same folder: `smk_mc1_nov24_frames.tar` | the repository root |
 | Exported models (`model.pt` + README each): `m2-final` (final), `m2-cam-final` | [`models`](https://drive.google.com/drive/folders/1PttAU8f0pcMmCfTsZwbA0kx_RkAcWb_E) | `checkpoints/<name>/model.pt` |
-| Mario voice clips (English, Swedish) | [`voices`](https://drive.google.com/drive/folders/1mqh0QA16kkbGmALxrbB2nxPBvWXViMGy): `mario`, `mario-sv` | `data/voices/mario`, `data/voices/mario-sv` |
+| Mario voice clips (English, Swedish) | available on request (a generated character voice, not shared publicly) | `data/voices/mario`, `data/voices/mario-sv` |
 
 Extract the data:
 
@@ -309,6 +312,7 @@ Film the screen with a phone while recording a run. Then turn the clip into a pa
 
 - `--move-source` moves the filmed run to `data/camera/source/`, so it can never be trained on.
 - Check images are written to `runs/camera/<run>/`.
+- Our result comes from one clip, on Mario Circuit 1, a training track for both models: it says nothing about unseen tracks.
 
 ---
 
@@ -363,7 +367,7 @@ Use an iPhone as a webcam (Continuity Camera) on a stand, in landscape, facing t
 - ticks in the ear of the side to steer to, faster the further off the line;
 - a hum on the road's side when off it.
 
-> **Which cues come from the model?** In camera mode, the kart's speed, "wrong way", the race events (start, laps, finish), and with `--steer-tone` (`game`, the default) the ticks, the hum and "turn ahead", come from the game's memory, not from the camera. With `--steer-tone model` the ticks come from the model. The closed-loop and test results above use the model only.
+> **Which cues come from the model?** In camera mode, these come from the game's memory, not from the camera: the race events (start, laps, finish); the kart's speed, which also times "turn now" and mutes turn cues when the kart is stuck; "wrong way", the way back after it, "back on track" and "on track". With `--steer-tone` (`game`, the default), the ticks, the hum and "turn ahead" come from the game too. With `--steer-tone model`, the ticks and the turn calls come from the model, but the hum, "wrong way" and the way back still come from the game. In the closed-loop and test tables above, only the "Model" rows use the model.
 
 Record and analyse a session, turn by turn (did a cue come, and if not, was it the camera, the model or the policy?):
 
@@ -482,6 +486,7 @@ CI (`.github/workflows/ci.yml`) runs both on every pull request, on Linux, witho
 - **It does not generalise to unseen visual themes.** Choco Island 1 (brown dirt) and the ice of Vanilla Lake 1 defeat it, and false "wrong way" alarms then make the guidance worse than none. A player would need a model trained on every track they play.
 - **One training seed** for every result. Bot runs are 70 % of the training samples; validation and test use human runs only.
 - **The camera mode still reads some information from the game's memory** (section 4.2), so the copilot does not yet work from the camera alone.
+- **The live races are a pilot.** They were played by one team member, one race per condition, with guidance from the game's memory: a first test of the sound design, not evidence that it helps (on Mario Circuit 1 the time off the road stayed at 44 %).
 - **It is a game aid only.** It is not designed or tested for any real-world navigation and must not be used for it.
 
 ---
