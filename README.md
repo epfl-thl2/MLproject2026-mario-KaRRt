@@ -185,7 +185,7 @@ Recordings and model files are not in git. They are on the [team's Google Drive]
 
 | What | Where | Put it in |
 |---|---|---|
-| All recorded runs (75 human, 217 bot), as raw recordings | [`dataset-dec13`](https://drive.google.com/drive/folders/1BLJcDRhxvaJk5O6ydr5iMYxegedmi1X3): `smk_raw_human_dec13.tar.gz`, `smk_raw_bot_dec13.tar.gz` | the repository root (the archives contain `data/raw/…`) |
+| All recorded runs (77 human: 63 Rita, 14 Kenza; 217 bot), as raw recordings | [`dataset-dec13`](https://drive.google.com/drive/folders/1BLJcDRhxvaJk5O6ydr5iMYxegedmi1X3): `smk_raw_human_dec13.tar.gz` (75 human runs), `smk_raw_human_kenza_missing.tar.gz` (2 more: one on Mario Circuit 1, one on Vanilla Lake 1, a test run), `smk_raw_bot_dec13.tar.gz` | the repository root (the archives contain `data/raw/…`) |
 | Rendered frames of 23 Mario Circuit 1 runs from Nov 24 (they can no longer be replayed) | same folder: `smk_mc1_nov24_frames.tar` | the repository root |
 | Exported models (`model.pt` + README each): `m2-final` (final), `m2-cam-final` | [`models`](https://drive.google.com/drive/folders/1PttAU8f0pcMmCfTsZwbA0kx_RkAcWb_E) | `checkpoints/<name>/model.pt` |
 | Mario voice clips (English, Swedish) | available on request (a generated character voice, not shared publicly) | `data/voices/mario`, `data/voices/mario-sv` |
@@ -194,6 +194,7 @@ Extract the data:
 
 ```bash
 tar xzf smk_raw_human_dec13.tar.gz
+tar xzf smk_raw_human_kenza_missing.tar.gz
 tar xzf smk_raw_bot_dec13.tar.gz
 tar xf smk_mc1_nov24_frames.tar
 ```
