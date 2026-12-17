@@ -161,14 +161,14 @@ Check the install (the emulator tests run too when the ROM is present):
 
 ## 2. Get the data and the models
 
-Recordings and model files are not in git. They are on the team's Google Drive:
+Recordings and model files are not in git. They are on the [team's Google Drive](https://drive.google.com/drive/folders/1cDymBi0XlAWYCmPkKwMTsrJC-_tQ2Cew), whose `README.md` says what each folder is:
 
 | What | Where | Put it in |
 |---|---|---|
 | All recorded runs (75 human, 217 bot), as raw recordings | [`dataset-dec13`](https://drive.google.com/drive/folders/1BLJcDRhxvaJk5O6ydr5iMYxegedmi1X3): `smk_raw_human_dec13.tar.gz`, `smk_raw_bot_dec13.tar.gz` | the repository root (the archives contain `data/raw/…`) |
 | Rendered frames of 23 Mario Circuit 1 runs from Nov 24 (they can no longer be replayed) | same folder: `smk_mc1_nov24_frames.tar` | the repository root |
 | Exported models (`model.pt` + README each): `m2-final` (final), `m2-cam-final` | [`models`](https://drive.google.com/drive/folders/1PttAU8f0pcMmCfTsZwbA0kx_RkAcWb_E) | `checkpoints/<name>/model.pt` |
-| Mario voice clips (English, Swedish) | *link to come* | `data/voices/mario`, `data/voices/mario-sv` |
+| Mario voice clips (English, Swedish) | [`voices`](https://drive.google.com/drive/folders/1mqh0QA16kkbGmALxrbB2nxPBvWXViMGy): `mario`, `mario-sv` | `data/voices/mario`, `data/voices/mario-sv` |
 
 Extract the data:
 
