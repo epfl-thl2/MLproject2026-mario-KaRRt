@@ -286,6 +286,16 @@ def open_camera(args, screen, obs):
     from smk.webcam import CameraStream
 
     stream = CameraStream(args.camera, args.camera_size)
+    if getattr(args, "camera_wizard", False):
+        from smk.camera_ui import setup_camera
+        try:
+            result = setup_camera(screen, obs, stream,
+                                  corners=parse_corners(args.camera_corners) if args.camera_corners else None)
+        except BaseException:
+            stream.close()
+            raise
+        print(f"camera corners: {result.corners_arg} (match {result.score:.2f})", flush=True)
+        return stream, result.warp
     try:
         frame, _ = stream.read()                         # waits for the camera
         corners = parse_corners(args.camera_corners) if args.camera_corners else None
@@ -706,6 +716,9 @@ def main():
                              "bottom-left), as printed by an earlier run; clicked if omitted")
     parser.add_argument("--camera-size", type=parse_size, default=(1280, 720), metavar="WxH",
                         help="camera resolution (the iPhone offers 640x480, 1280x720, 1920x1080, 1920x1440)")
+    parser.add_argument("--camera-wizard", action="store_true",
+                        help="set the camera up with the step-by-step setup screen (smk/camera_ui.py): "
+                             "photo with retake, corners with a magnifier, live match meter")
     parser.add_argument("--no-camera-preview", action="store_true",
                         help="start the race right after the corners, without the live camera check")
     parser.add_argument("--camera-debug", type=Path, metavar="DIR",
