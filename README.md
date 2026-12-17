@@ -206,7 +206,7 @@ Each run writes `runs/train/<name>/` (`config.json` with the git commit, `metric
 
 **Shared settings for every run in `docs/10_results.md`:** 8 epochs, seed 0, batch 128, AdamW (lr 1e-3, weight decay 1e-4), cosine schedule, 50 % mirroring, at most 15 training runs per track.
 
-> **Provenance of `m2-final`.** The reported models were trained at commit `7ec2049`. At that commit, the 15-runs-per-track limit drew its subset among all runs of a track. Since #26 it keeps every human run and fills up with bot runs, so retraining today picks slightly different runs: Kenza's retrain scored 0.344 vs 0.342 on Ghost Valley 2. The exact runs and settings of the final models are in [`docs/manifests/`](docs/manifests/).
+> **Provenance of `m2-final`.** The reported models were trained at commit `7ec2049`. At that commit, the 15-runs-per-track limit drew its subset among all runs of a track. Since #26 it keeps every human run and fills up with bot runs, so retraining today picks slightly different runs: Kenza's retrain scored 0.344 vs 0.342 on Ghost Valley 2 at the best epoch (both 0.329 at the last). The exact runs and settings of the final models are in [`docs/manifests/`](docs/manifests/).
 
 ### 3.1 Final model and model comparison (Ghost Valley 2)
 
