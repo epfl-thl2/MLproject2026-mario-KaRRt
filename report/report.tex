@@ -34,7 +34,8 @@ guidance. On tracks never seen in training the network reaches a macro-F1 of 0.4
 tiles ahead. In closed loop, model guidance raises progress from 0.34 to 0.62 laps in 90\,s
 (perfect guidance from game memory: 0.83). On the two held-out test tracks, evaluated once, it
 generalises to a known visual theme (F1 0.42; 0.42 laps against 0.04 without guidance) but fails on
-a new one, ice, where false wrong-way alarms make the guidance worse than none.
+a new one, ice, where false wrong-way alarms make the guidance worse than none. On real phone
+footage of the screen, F1 roughly halves (0.71 to 0.37); camera augmentation recovers part of it (0.43).
 \end{abstract}
 
 % ---------------------------------------------------------------------------------------------
@@ -166,7 +167,17 @@ guidance uses it. On Vanilla Lake~1, the only track with ice, it scores 0.13, ba
 constant (0.10), and its predicted turn angles are off by $99^\circ$ on average: like Choco
 Island~1 in cross-validation, a theme the model has never seen defeats it. The human test runs
 contain no wrong-way driving, so wrong-way F1 cannot be measured there.
-\todo{camera: real phone footage results, or say it remains future work}
+\textbf{Real phone camera.} To test the synthetic degradation against a real camera, we filmed
+the screen with an iPhone during one recorded run, registered the screen from its four corners
+(homography) and aligned the clip to the replayed run by matching frame content (the emulator ran
+at 58.7 rather than 60\,fps while recording, so the time map is piecewise linear, checked frame by
+frame: median error 0.35 frames). Every phone frame thus gets the exact label of its emulator frame,
+and models are scored on the same 1346 samples in three versions: clean, phone and synthetic. On
+the phone frames F1@16 drops from 0.71 to 0.37 for \texttt{m2-final} and from 0.65 to 0.43 for
+\texttt{m2-cam}: the augmentation helps on turns, but not everywhere (warning F1 0.48 vs 0.53).
+Our synthetic degradation is harsher than the phone for \texttt{m2-final} (0.33) but much milder
+for \texttt{m2-cam} (0.57), so it overstates the robustness of the model trained on it. This is one
+clip, on Mario Circuit~1, a training track for both models: a seen-track result only.
 
 \begin{table}[t]
 \centering
@@ -256,9 +267,31 @@ often off the road but almost always heading the right way. Over 6 seeds on this
 \Cref{fig:closed} shows one run of each on Mario Circuit~1.
 
 \textbf{The live copilot.} The copilot runs at 60\,fps on a laptop: one prediction takes 1\,ms on
-CPU. Following our supervisor's advice, the cues are played as short recorded clips in a
-character's voice, which a child finds friendlier than a synthetic voice, in English or Swedish.
-\todo{demo video link; feedback from the supervisor or from a player, if any}
+CPU. It can read a phone used as a webcam instead of the emulator frames; a guided setup screen
+lets a helper take a photo of the screen and click its corners, and checks the match live. In this
+camera mode the kart's speed and wrong way still come from the game's memory. Following our
+supervisor's advice, every cue is a short clip in Mario's voice (English or Swedish), and a cue
+with a side plays in that ear only. \todo{demo video link}
+
+\textbf{Sound design for a blind player.} Playing blindfolded ourselves showed that words are too
+slow for steering corrections, so we replaced them with two continuous sounds. \emph{Ticks}, like a
+parking sensor, play in the ear of the side to steer to, faster and higher the further the kart
+points from the line 8 tiles ahead, and stop when it points along it; off the road, a low
+\emph{hum} plays on the road's side. Two problems came from the player's reaction time, which we
+measured from logged key presses: the arrow is pressed about 0.55\,s after a tick and released
+0.9\,s after the last one, so the kart over-turned. The ticks now remember the ones not yet acted
+on, predict the turn they will still cause, and only ask for the rest; with a simulated driver
+reacting 0.45--0.65\,s late, time off the road drops from 50\,\% to 28\,\% (2.54 vs 1.64 laps, 3 training
+tracks) and from 29\,\% to 21\,\% on 5 tracks not used for tuning. In bends, 52\,\% of the ticks of
+one race were in the ear opposite to the bend; we now keep them silent unless the kart is more
+than $35^\circ$ too far, as the player had found them confusing (neutral in simulation). We tried and
+removed a note warning of sharp bends (no effect with real timings), a speed limit cue and a
+driving aid that ignored excess steering (off road 8\,\% vs 44\,\% live, but it changes the game).
+In our live races all cues came from the game's memory, not the model, so they test the sound design
+with perfect perception. They are also a pilot: one player, one race per condition, ``after''
+played after ``before''; time off the road fell on Donut Plains~1 (53 to 47\,\%) but not on Mario
+Circuit~1 (44\,\%). The default policy evaluated above is unchanged by these options (132 of 132
+closed-loop runs identical).
 
 % ---------------------------------------------------------------------------------------------
 \section{Discussion and limitations}
@@ -271,9 +304,11 @@ tracks give unbiased numbers. The test result shows the main weakness: on a visu
 from training the model does not just miss turns, it raises false wrong-way alarms, and a
 copilot that confidently says the wrong thing is worse than silence. A deployed copilot would need
 a confidence check (e.g.\ staying quiet when its predictions flicker) and training data covering
-every theme of the game. 70\,\% of the training samples come from the bot. The phone camera
-\todo{status}. Future work: test with blind players, train on more tracks and players, and run the
-model on camera frames.
+every theme of the game. 70\,\% of the training samples come from the bot. The real camera halves
+turn F1 on one clip of a training track, and our synthetic degradation does not predict it; a
+held-out-track clip and augmentation fitted to real phone frames are the next steps. Future work:
+test with blind players, train on more tracks and players, and drive the live copilot from the
+camera alone.
 
 % ---------------------------------------------------------------------------------------------
 \section*{Ethical risks}
