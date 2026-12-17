@@ -1,0 +1,26 @@
+{
+  "model": "cnn",
+  "n_stack": 4,
+  "width": 32,
+  "dropout": 0.2,
+  "hidden": 128,
+  "encoder": "resnet18",
+  "epochs": 8,
+  "batch_size": 128,
+  "lr": 0.001,
+  "weight_decay": 0.0001,
+  "mirror_p": 0.5,
+  "camera_p": 0.5,
+  "seed": 0,
+  "device": "mps",
+  "split": "tracks",
+  "holdout_track": null,
+  "max_runs_per_track": 15,
+  "balance_tracks": false,
+  "players": null,
+  "val_runs": [],
+  "code": {
+    "commit": "7ec2049e18b42e3533f41c47bc7cdbbbadd4581b",
+    "dirty": false
+  }
+}
