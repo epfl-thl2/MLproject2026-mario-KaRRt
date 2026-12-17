@@ -179,3 +179,101 @@ def test_with_tones_an_unannounced_turn_is_spoken():
     sudden = [frame()] * 3 + [frame(c32=RIGHT)] * 5                       # no warning first
     assert said(sudden) == [("RIGHT_NOW", "speech")]
     assert said(sudden, speak_unannounced=False) == [("RIGHT_NOW", "tone")]
+
+
+# --- coach mode (live play by a person) ------------------------------------------------------
+
+def timed_policy(frames, dt=1 / 15, **kw):
+    pol = GuidancePolicy(**kw)
+    said = []
+    for i, f in enumerate(frames):
+        m = pol.step(Perception(t=i * dt, **f))
+        if m:
+            said.append((round(i * dt, 2), m.token.name))
+    return said
+
+
+def test_coach_says_when_to_stop_turning_and_closes_with_good():
+    on_line = dict(steer_angle=0.0, steer_side=0)
+    frames = ([frame(**on_line)] * 10 + [frame(c32=LEFT, **on_line)] * 15              # "Left!"
+              + [frame(c32=LEFT, c16=LEFT, steer_angle=-0.4, steer_side=-1)] * 15       # the line swings left
+              + [frame(c32=LEFT, c16=LEFT, steer_angle=-0.05, steer_side=-1)] * 15      # the kart turned
+              + [frame(**on_line)] * 30)
+    assert run_policy(frames, coach=True) == ["LEFT_NOW", "ENOUGH_LEFT", "GOOD"]
+    assert run_policy(frames) == ["LEFT_NOW", "STRAIGHT"]
+
+
+def test_coach_no_enough_while_the_kart_has_not_turned():
+    frames = ([frame(steer_angle=0.0)] * 10 + [frame(c32=LEFT, steer_angle=0.0)] * 15
+              + [frame(c32=LEFT, c16=LEFT, steer_angle=-0.4, steer_side=-1)] * 30)
+    assert "ENOUGH_LEFT" not in run_policy(frames, coach=True)
+
+
+def test_coach_reassures_after_a_quiet_stretch_on_the_line():
+    frames = [frame(steer_angle=0.05, steer_side=1)] * 75                               # 5 s straight
+    said = timed_policy(frames, coach=True)
+    assert [n for _, n in said] == ["GOOD"] and said[0][0] >= 4.0
+    assert run_policy(frames) == []
+
+
+def test_coach_spaces_different_messages_and_skips_turns_while_wrong_way():
+    frames = [frame(warn=1, next_turn_dir=-1)] * 3 + [frame(c32=LEFT)] * 30
+    plain, coach = timed_policy(frames), timed_policy(frames, coach=True)
+    assert [n for _, n in plain] == [n for _, n in coach] == ["LEFT_SOON", "LEFT_NOW"]
+    assert coach == plain                                  # a turn cue may follow its own warning at once
+    frames = [frame(warn=1, next_turn_dir=-1)] * 3 + [frame(steer_angle=0.6, steer_side=1)] * 30
+    said = timed_policy(frames, tones=True, coach=True)      # "Left turn ahead", then off the line to the right
+    assert [n for _, n in said][:2] == ["LEFT_SOON", "NUDGE_RIGHT"] and said[1][0] - said[0][0] >= 1.5
+    wrong = [frame(c32=LEFT, wrong=0.9)] * 30
+    assert run_policy(wrong, coach=True) == ["WRONG_WAY"]
+    assert "LEFT_NOW" in run_policy(wrong)
+
+
+def test_coach_spacing_lets_a_turn_cue_follow_a_beep_the_same_way():
+    # live run, Dec 15: a left nudge tone held back "Left!" for 1 s, until the kart was in the turn
+    off_left = dict(steer_angle=-0.6, steer_side=-1)
+    frames = [frame(**off_left)] * 4 + [frame(c32=LEFT, **off_left)] * 6
+    said = timed_policy(frames, tones=True, coach=True)
+    assert [n for _, n in said][:2] == ["NUDGE_LEFT", "LEFT_NOW"] and said[1][0] - said[0][0] < 1.0
+    off_right = dict(steer_angle=0.6, steer_side=1)
+    frames = [frame(**off_left)] * 4 + [frame(**off_right)] * 30
+    said = timed_policy(frames, tones=True, coach=True)
+    assert [n for _, n in said] == ["NUDGE_LEFT", "NUDGE_RIGHT"] and said[1][0] - said[0][0] >= 1.5
+
+
+def test_coach_guides_the_way_back_after_a_wrong_way():
+    # the kart faces backwards (2.8 rad to turn right, the shorter way), the player turns right
+    need = [0.0] * 5 + [2.8] * 15 + list(np.linspace(2.8, 0.2, 40)) + [0.0] * 10
+    frames = [frame(wrong=1.0 if n > 2.1 else 0.0, track_heading=n, steer_angle=0.0) for n in need]
+    said = timed_policy(frames, tones=True, coach=True)
+    names = [n for _, n in said]
+    assert names[0] == "TURN_BACK_RIGHT" and names[-1] == "BACK_ON_TRACK"
+    assert set(names[1:-1]) == {"BACK_RIGHT"}                              # "keep turning" beeps, nothing else
+    assert all(b - a >= 1.2 - 1e-9 for (a, _), (b, _) in zip(said[1:-1], said[2:-1]))
+    assert said[-1][0] >= 4 / 3 + 40 / 15 * (2.8 - 0.5) / 2.6 - 0.2          # only once within 30 deg
+
+
+def test_coach_turn_back_switches_side_when_the_player_goes_the_long_way():
+    need = [-2.6] * 15 + [-3.1, 3.1, 3.0, 2.8] * 5                 # told left, wobbling around 180 deg
+    frames = [frame(wrong=1.0, track_heading=n) for n in need]
+    names = [n for _, n in timed_policy(frames, tones=True, coach=True)]
+    assert names[0] == "TURN_BACK_LEFT" and "TURN_BACK_RIGHT" not in names
+    frames += [frame(wrong=1.0, track_heading=2.0)] * 5             # turned right on: right is now the short way
+    names = [n for _, n in timed_policy(frames, tones=True, coach=True)]
+    assert names[0] == "TURN_BACK_LEFT" and "TURN_BACK_RIGHT" in names
+
+
+def test_wrong_way_without_heading_is_unchanged():
+    frames = [frame(wrong=1.0)] * 30
+    assert run_policy(frames, coach=True) == run_policy(frames) == ["WRONG_WAY"]
+
+
+def test_coach_skips_a_turn_cue_the_model_contradicts():
+    # live run, Dec 15: "Right!" on a left turn; the 8-tile class said right, the bearing to the line
+    # 8 tiles ahead said 40-80 deg left
+    contradicted = [frame(c8=RIGHT, c16=RIGHT, c32=RIGHT, steer_angle=-0.7, steer_side=-1)] * 20
+    assert "RIGHT_NOW" not in run_policy(contradicted, tones=True, coach=True)
+    assert "RIGHT_NOW" in run_policy(contradicted, tones=True)
+    # the turn further ahead (8-tile class straight): the bearing only says where the kart is now
+    ahead = [frame(c32=RIGHT, steer_angle=-0.7, steer_side=-1)] * 20
+    assert "RIGHT_NOW" in run_policy(ahead, tones=True, coach=True)

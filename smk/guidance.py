@@ -50,6 +50,8 @@ class Perception:
     next_turn_angle: float = 0.0
     moving: bool = True
     steer_angle: float | None = None
+    track_heading: float | None = None   # turn (rad, + = right) that points the kart along the track, from the
+                                         # game (live camera mode); with coach, guides the way back after a wrong way
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,14 @@ def _tokens():
         Token("SHARP_RIGHT_SOON", 3, "Sharp right ahead, slow down.", +1, True),
         Token("STRAIGHT", 3, "Straight."),
         Token("NICE", 4, "Nice turn!"),
+        # coach mode only (GuidancePolicy(coach=True)): the end of a turn and reassurance
+        Token("ENOUGH_LEFT", 2, "Enough left."),
+        Token("ENOUGH_RIGHT", 2, "Enough right."),
+        Token("GOOD", 4, "Good, straight."),
+        # coach mode with the game's heading (Perception.track_heading): the way back after a wrong way
+        Token("TURN_BACK_LEFT", 0, "Wrong way! Turn left.", -1),
+        Token("TURN_BACK_RIGHT", 0, "Wrong way! Turn right.", +1),
+        Token("BACK_ON_TRACK", 0, "Stop! Back on track."),
     ]
     return {x.name: x for x in t}
 
@@ -94,10 +104,29 @@ CORRECT_ANGLE = 0.44      # rad (25 deg): heading this far off the line -> corre
 FEWER_CUES_ANGLE = 0.70   # rad (40 deg): with fewer_cues, below this a nudge toward the next turn is skipped
 CONTRADICTION_WINDOW = 0.5  # no opposite-direction turn message within this time
 COOLDOWN = {"WRONG_WAY": 3.0, "BACK": 1.5, "NUDGE": 0.9, "NOW": 1.2, "SOON": 3.0,
-            "STRAIGHT": 2.0, "NICE": 8.0}
+            "STRAIGHT": 2.0, "NICE": 8.0, "ENOUGH": 1.5, "GOOD": 3.0,
+            "TURN_BACK": 0.0, "BACK_ON_TRACK": 0.0}
 SOON_MEMORY = 6.0         # a SOON is not repeated for the same direction within this time
 SHARP_NEXT_TURN = 1.57    # rad: an upcoming turn of >= 90 deg is announced as sharp
 NICE_EVERY = 3            # praise every n-th clean turn
+# --- coach mode (live play by a person; not the evaluated policy) ------------------------------
+# A blind player asked to know when to stop turning, to hear that things are fine, and not to get
+# several conflicting cues in a second. Needs the model's steer_to_line_8 (``steer_angle``).
+ENOUGH_ARM = 0.35         # rad (20 deg): after "turn now", the line ahead swings this far to the turn side...
+ENOUGH_ANGLE = 0.12       # rad (7 deg): ...then back within this (or past it): "Enough left/right"
+GOOD_AFTER = 4.0          # seconds without any message before "Good, straight" on a straight, on the line
+                          # (or CALM_GAP after a correction or "Enough", once the kart is on the line and
+                          # the road has been straight for STRAIGHT_HOLD)
+GOOD_ANGLE = 0.2          # rad: "on the line" for GOOD
+CALM_GAP = 1.0            # seconds between two messages of different kinds (wrong way excepted), except a
+                          # turn cue after a beep or after a message the same way: beeps held back "Left!" until
+                          # the kart was in the turn (live runs, Dec 15)
+CALM_CONTRADICTION = 1.5  # no opposite-direction turn message within this time
+VETO_ANGLE = 0.44         # rad (25 deg): see GuidancePolicy._contradicted
+ON_TRACK_ANGLE = 0.5      # rad (30 deg): turning back, facing the track within this -> "Stop! Back on track"
+KEEP_TURNING_EVERY = 1.2  # s: while turning back, a beep (BACK_LEFT / BACK_RIGHT) to the turning side
+SWITCH_SIDE = 2.09        # rad (120 deg): turning back, once the other side needs less than this -> switch
+                          # (not at 180 deg, where a few degrees either way would flip the instruction)
 STRAIGHT_HOLD = 0.5       # seconds the road must stay straight (16 and 32 tiles) before "Straight":
                           # without it "Straight" could come 0.3 s before the next turn (Dec 13)
 
@@ -125,7 +154,8 @@ def is_tone(name: str) -> bool:
 
 
 def _family(name):
-    for fam in ("WRONG_WAY", "BACK", "NUDGE", "NOW", "SOON", "STRAIGHT", "NICE"):
+    for fam in ("WRONG_WAY", "TURN_BACK", "BACK_ON_TRACK", "BACK", "NUDGE", "NOW", "SOON", "STRAIGHT", "NICE",
+                "ENOUGH", "GOOD"):
         if fam in name:
             return fam
     return name
@@ -166,6 +196,12 @@ class GuidancePolicy:
     straight_hold: float = STRAIGHT_HOLD                 # 0 = the rule before Dec 13
     speak_unannounced: bool = True                       # tones: speak a NOW whose turn had no SOON
     _straight_since: float | None = None
+    coach: bool = False                                  # live: "Enough left/right", "Good, straight", calmer
+    _enough_armed: bool = False                          # the kart had to turn since the last NOW
+    _last_msg: tuple = ("", -1e9, 0)                    # (family, time, side) of the last message, any channel
+    _first_t: float | None = None                        # time of the first step (coach)
+    _turn_back: int = 0                                  # coach + track_heading: side of the turn back, 0 = none
+    _keep_turning_t: float = -1e9
 
     # ---- candidate messages from the current perception, most urgent first ------------------
     # Timing: "NOW" must reach the player ~1.3 s before the turn (speech + reaction), i.e. ~25
@@ -178,7 +214,7 @@ class GuidancePolicy:
             self._wrong_since = p.t if self._wrong_since is None else self._wrong_since
             if p.t - self._wrong_since >= WRONG_WAY_PERSIST:
                 out.append("WRONG_WAY")
-            if self.fewer_cues:
+            if self.fewer_cues or self.coach:
                 # turn messages would contradict the U-turn. Not the default: in the closed loop
                 # (Dec 9, 11 tracks x 3 seeds) it cost 0.09 laps with speech, 0.06 with tones
                 return out
@@ -206,7 +242,7 @@ class GuidancePolicy:
             pass
         elif c32 != STRAIGHT:
             direction = +1 if c32 in (RIGHT, SHARP_RIGHT) else -1
-            if direction != self._now_dir:
+            if direction != self._now_dir and not self._contradicted(p, direction):
                 sharp = c32 in (SHARP_LEFT, SHARP_RIGHT) or c16 in (SHARP_LEFT, SHARP_RIGHT) or \
                     (p.next_turn_dir == direction and abs(p.next_turn_angle) >= SHARP_NEXT_TURN
                      and p.warning_p > 0.5)
@@ -221,7 +257,43 @@ class GuidancePolicy:
                          or (self.fewer_cues and c16 in (SHARP_LEFT, SHARP_RIGHT)))
                 if sharp or not self.fewer_cues:
                     out.append(("SHARP_" if sharp else "") + ("RIGHT" if direction > 0 else "LEFT") + "_SOON")
+        if self.coach:
+            if "STRAIGHT" in out and p.steer_angle is not None and angle < GOOD_ANGLE:
+                out[out.index("STRAIGHT")] = "GOOD"      # the turn is over and the kart is on the line
+            out += self._coach_candidates(p, straight, angle)
         return sorted(out, key=lambda n: TOKENS[n].priority)
+
+    def _contradicted(self, p: Perception, direction: int) -> bool:
+        """Coach mode: a turn cue the model contradicts itself on: its 8-tile class names that side,
+        but its bearing to the line 8 tiles ahead points the other way by more than VETO_ANGLE. A turn
+        within 8 tiles puts the line 8 tiles ahead on its side, so one of the two heads is wrong; in the
+        live runs (Dec 15) it was the class: "Right!" twice on left turns."""
+        c8 = p.turn_class_8
+        side8 = 0 if c8 == STRAIGHT else (1 if c8 in (RIGHT, SHARP_RIGHT) else -1)
+        return (self.coach and p.steer_angle is not None and side8 == direction
+                and p.steer_angle * direction < -VETO_ANGLE)
+
+    def _coach_candidates(self, p: Perception, straight: bool, angle: float):
+        """"Enough left/right" once the kart points back at the line after a turn it had to steer
+        into (which ends the turn); "Good, straight" on a straight, on the line, after "Enough", a
+        correction or GOOD_AFTER s of silence."""
+        out = []
+        if self._first_t is None:
+            self._first_t = p.t                          # a quiet stretch starts with the race at the earliest
+        if p.steer_angle is None or not p.moving:
+            return out
+        d = self._now_dir
+        if d and not self._enough_armed and p.steer_angle * d > ENOUGH_ARM:
+            self._enough_armed = True
+        elif d and self._enough_armed and p.steer_angle * d < ENOUGH_ANGLE:
+            out.append("ENOUGH_RIGHT" if d > 0 else "ENOUGH_LEFT")
+        last_fam, last_t, _ = self._last_msg
+        last_t = max(last_t, self._first_t)
+        quiet = p.t - last_t >= (CALM_GAP if last_fam in ("NUDGE", "BACK", "ENOUGH") else GOOD_AFTER)
+        held = straight and p.t - self._straight_since >= self.straight_hold - 1e-9
+        if held and not d and p.road_margin >= 0 and angle < GOOD_ANGLE and quiet:
+            out.append("GOOD")
+        return out
 
     def _as_tone(self, tok, t):
         """With tones, steering tokens are tones, except (``speak_unannounced``) a turn-now cue
@@ -243,12 +315,53 @@ class GuidancePolicy:
         if fam == "SOON" and soon_dir == tok.direction and t - soon_t < SOON_MEMORY:
             return False                                 # already announced this turn
         last_dir, last_t = self._last_dir
+        window = CALM_CONTRADICTION if self.coach else CONTRADICTION_WINDOW
         if tok.priority >= 2 and tok.direction and last_dir and tok.direction != last_dir \
-                and t - last_t < CONTRADICTION_WINDOW:
+                and t - last_t < window:
             return False
+        if self.coach and fam != "WRONG_WAY":
+            last_fam, last_msg_t, last_side = self._last_msg
+            # a turn cue is never held back by a correction beep (a 0.1 s tone), nor by a message the same way
+            agrees = fam == "NOW" and (tok.direction == last_side or last_fam in ("NUDGE", "BACK"))
+            if fam != last_fam and not agrees and t - last_msg_t < CALM_GAP:
+                return False                             # one kind of message at a time
+            if fam in ("NUDGE", "BACK") and last_side == -tok.direction and t - last_msg_t < CALM_CONTRADICTION:
+                return False                             # no left beep then right beep; a turn cue still goes
         return True
 
+    def _turning_back(self, p: Perception):
+        """Coach mode with the game's heading: after a wrong way (WRONG_WAY_PERSIST s of wrong_way_p
+        > 0.5), say which way to turn ("Wrong way! Turn left.", the shorter way round), beep that side
+        every KEEP_TURNING_EVERY s while turning, and "Stop! Back on track." once the kart faces the
+        track within ON_TRACK_ANGLE. Returns (handled, message): while handled, no other cue is given."""
+        need = p.track_heading                            # + = turn right to face along the track
+        if not self._turn_back:
+            if p.wrong_way_p > 0.5:
+                self._wrong_since = p.t if self._wrong_since is None else self._wrong_since
+                if p.t - self._wrong_since >= WRONG_WAY_PERSIST:
+                    self._turn_back = 1 if need >= 0 else -1
+                    return True, self._say(TOKENS["TURN_BACK_RIGHT" if self._turn_back > 0 else "TURN_BACK_LEFT"], p.t)
+                return False, None
+            self._wrong_since = None
+            return False, None
+        if abs(need) < ON_TRACK_ANGLE:
+            self._turn_back, self._wrong_since, self._now_dir = 0, None, 0
+            self._streak = {}
+            return True, self._say(TOKENS["BACK_ON_TRACK"], p.t)
+        if need * self._turn_back < 0 and abs(need) < SWITCH_SIDE:   # went the long way: the other side is shorter
+            self._turn_back = -self._turn_back
+            return True, self._say(TOKENS["TURN_BACK_RIGHT" if self._turn_back > 0 else "TURN_BACK_LEFT"], p.t)
+        busy = self.speaking is not None and p.t < self.speaking.end + MIN_GAP
+        if not busy and p.t - self._keep_turning_t >= KEEP_TURNING_EVERY:
+            self._keep_turning_t = p.t
+            return True, self._say(TOKENS["BACK_RIGHT" if self._turn_back > 0 else "BACK_LEFT"], p.t)
+        return True, None
+
     def step(self, p: Perception) -> Message | None:
+        if self.coach and p.track_heading is not None:
+            handled, message = self._turning_back(p)
+            if handled:
+                return message
         cands = self._candidates(p)
         if self._now_dir:
             self._turn_clean &= p.road_margin >= 0
@@ -283,16 +396,23 @@ class GuidancePolicy:
             self.speaking = msg
         self._last_said[tok.name] = t
         fam = _family(tok.name)
+        self._last_msg = (fam, t, tok.direction)
+        if fam == "TURN_BACK":
+            self._keep_turning_t = t
+        if fam == "ENOUGH":
+            self._enough_armed = False
+            self._now_dir = 0                            # the turn is over: a next turn, same side too, is announced
         if tok.direction and tok.priority >= 2:
             self._last_dir = (tok.direction, t)
         if fam == "SOON":
             self._soon_said_for = (tok.direction, t)
         if fam == "NOW":
             self._soon_said_for = (0, -1e9)
+            self._enough_armed = False
             if not self._now_dir:
                 self._turn_clean = True
             self._now_dir = tok.direction
-        if fam == "STRAIGHT":
+        if fam in ("STRAIGHT", "GOOD"):
             self._now_dir = 0
             if self._turn_clean:
                 self._clean_turns += 1

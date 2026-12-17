@@ -113,24 +113,35 @@ def load(path):
     return data
 
 
+def replay(path, verify=True):
+    """Replay an episode's actions from its start state, yielding (t, observation after frame t).
+
+    With verify=True, raises RuntimeError if a stored frame hash does not match (the replay
+    diverged). Frames are yielded one at a time, so a long run at 60 Hz never sits in memory.
+    """
+    ep = load(path)
+    env = make_env(state=ep["meta"]["state"])
+    try:
+        env.reset()
+        hashes = dict(zip(ep["hash_frames"].tolist(), ep["hashes"].tolist()))
+        for t, act in enumerate(ep["actions"]):
+            obs, *_ = env.step(act)
+            if verify and t in hashes and frame_hash(obs) != hashes[t]:
+                raise RuntimeError(f"replay diverged at frame {t} of {path}")
+            yield t, obs
+    finally:
+        env.close()
+
+
 def rerender(path, stride=4, crop_top=True, verify=True):
     """Replay an episode's actions from its start state and return (frame_indices, frames).
 
     frames[i] is the observation after frame frame_indices[i]. With verify=True, raises if any
     stored frame hash does not match (i.e. the replay diverged).
     """
-    ep = load(path)
-    env = make_env(state=ep["meta"]["state"])
-    env.reset()
-    hashes = dict(zip(ep["hash_frames"].tolist(), ep["hashes"].tolist()))
     idx, frames = [], []
-    for t, act in enumerate(ep["actions"]):
-        obs, *_ = env.step(act)
-        if verify and t in hashes and frame_hash(obs) != hashes[t]:
-            env.close()
-            raise RuntimeError(f"replay diverged at frame {t} of {path}")
+    for t, obs in replay(path, verify):
         if t % stride == 0:
             idx.append(t)
             frames.append(obs[:112] if crop_top else obs)
-    env.close()
     return np.array(idx), np.stack(frames)
