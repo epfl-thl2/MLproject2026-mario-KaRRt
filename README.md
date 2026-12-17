@@ -24,7 +24,7 @@ The model runs in about 1 ms per frame on a laptop CPU, from the emulator's fram
 | | |
 |---|---|
 | **The setup**: a phone, propped on the desk, films the laptop screen. A helper runs the guided setup screen (`--camera-wizard`: photo, then clicking the 4 corners of the game picture), and the race starts with the copilot reading the game from the camera. The video is silent. | [video (33 s)](https://drive.google.com/file/d/1A2qr7RfkNRruxfuPMLqNHW8WYGSNvk9u/view) |
-| **A race with the copilot**: a blindfolded player on Mario Circuit 1, guided by Mario's voice and stereo tones, including a recovery back onto the track. The turn and steering cues came from the model, not from the game's memory (a few cues, like the race events, always come from the game: see section 4.2). The cues played in the player's earphones, so the video is silent. | [video (37 s)](https://drive.google.com/file/d/11OHV2HqCa8O13VTRKpe7GFs1CBIteI8B/view) |
+| **A race with the copilot**: a blindfolded player on Mario Circuit 1, guided by Mario's voice and stereo tones, including a recovery back onto the track. Recorded on Dec 16 with `--camera --steer-tone` (`game`): the model read every camera frame and gave the "left / right turn ahead" calls (since #33, `--steer-tone game` takes these calls from the game's map instead); the ticks, the off-road hum, "wrong way", "back on track" and the kart's speed came from the game's memory (section 4.2). The cues played in the player's earphones, so the video is silent. | [video (37 s)](https://drive.google.com/file/d/11OHV2HqCa8O13VTRKpe7GFs1CBIteI8B/view) |
 
 ---
 
@@ -503,7 +503,7 @@ CI (`.github/workflows/ci.yml`) runs both on every pull request, on Linux, witho
 - **It does not generalise to unseen visual themes.** Choco Island 1 (brown dirt) and the ice of Vanilla Lake 1 defeat it, and false "wrong way" alarms then make the guidance worse than none. A player would need a model trained on every track they play.
 - **One training seed** for every result. Bot runs are 70 % of the training samples; validation and test use human runs only.
 - **The camera mode still reads some information from the game's memory** (section 4.2), so the copilot does not yet work from the camera alone.
-- **The live races are a pilot.** They were played by one team member, one race per condition, with guidance from the game's memory: a first test of the sound design, not evidence that it helps (on Mario Circuit 1 the time off the road stayed at 44 %).
+- **The live races are a pilot.** They were played by one team member, one race per condition, with the ticks, the hum and "wrong way" from the game's memory: a first test of the sound design, not evidence that it helps (on Mario Circuit 1 the time off the road stayed at 44 %).
 - **It is a game aid only.** It is not designed or tested for any real-world navigation and must not be used for it.
 
 ---
