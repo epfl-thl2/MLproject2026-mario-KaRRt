@@ -139,6 +139,7 @@ Validation and test use **human runs only**. Bot runs are training data only.
 8. [Documentation](#8-documentation)
 9. [Limitations and responsible use](#9-limitations-and-responsible-use)
 10. [Team and acknowledgements](#10-team-and-acknowledgements)
+11. [AI disclosure](#11-ai-disclosure)
 
 Run every command from the repository root. The code blocks hold one command per line, with no inline comments, so they can be pasted into zsh or bash.
 
@@ -518,3 +519,16 @@ CI (`.github/workflows/ci.yml`) runs both on every pull request, on Linux, witho
 - Emulator: [stable-retro](https://github.com/Farama-Foundation/stable-retro) (Farama Foundation).
 - Prior work: MariFlow and TensorKart. The MariFlow release (GPL-3.0) was consulted as a reference and is not included here.
 - **ROMs, recordings and model files are not committed.** Each team member used their own legally owned ROM.
+
+---
+
+## 11. AI disclosure
+
+We used AI assistants during the project: **Claude Code** (Anthropic) and **Codex** (OpenAI). They helped with:
+- refactoring and testing;
+- debugging;
+- drafting and editing documentation, polishing the README.
+
+Code changes went through pull requests reviewed by a team member, with the tests of section 7 passing. The project idea, the experimental design (split, baselines, metrics, closed-loop protocol), the data collection and the conclusions are ours, and we take responsibility for all the content of this repository and the report.
+
+Mario's voice clips (section 4) were generated with a text-to-speech service (fish.audio). No other generated media is in the repository or the report.
