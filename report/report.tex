@@ -329,16 +329,50 @@ approval.
 
 % ---------------------------------------------------------------------------------------------
 \section*{Ethical risks}
-The main risk is a cue that is confidently wrong. A blind player cannot check the copilot against
-the screen, so a false alarm is followed, as the test track showed: on an unseen theme the model's
-wrong-way alarms sent our simulated driver backwards. In a game the harm is a lost race and
-frustration, which matters for a young player who may give up on games; the copilot is
-not designed or tested for any real-world navigation and must not be used for it. Our evidence of
-usefulness also comes from a simulated driver and blindfolded sighted team members, not from blind players: before the copilot is given
-to a child it should be tried with blind players and their families, with an adult present and the
-volume kept moderate for headphone use. The recordings hold only game buttons and memory, no
-personal data. We do not distribute the ROM: each of us used a legally owned copy, with our
-supervisor's approval. The character voice clips imitate a commercial character and are not published.
+\textbf{The risk.} The main risk is a cue that is confidently wrong. The person affected is the
+blind player, here a child, who cannot check the copilot against the screen and follows what it
+says; indirectly, also the family or helper who sets it up and trusts it. In a game the harm is a lost
+race and frustration, and for a young player a loss of confidence that may
+make them give up on games. The severity is therefore moderate, but the likelihood is high on any
+track whose visual theme the model has not seen. The copilot is not designed or tested for
+real-world navigation and must not be used for it.
+
+\textbf{How we evaluated it.} Beyond per-frame accuracy, we measured what a wrong cue does to a
+player who relies on audio only, as blind players of racing games do~\cite{rad}: the share of time
+the simulated driver goes the wrong way, and how often the model's wrong-way output agrees with the
+game's (86\,\% of steps on the training and validation tracks, 54\,\% on Vanilla Lake~1). On that
+test track the false alarms made the guidance worse than none (0.09 laps against 0.35 without
+guidance).
+
+\textbf{How we took it into account.} The raw model flagged wrong way on 36\,\% of steps, so the
+guidance only says it above a probability of 0.9, with a cool-down so it is not repeated every
+step, and the live camera mode takes ``wrong way'' from the game's memory rather than the model. We
+report the failure on the new theme instead of hiding it, and state that a player needs a model
+trained on every theme they play. What we could not do is test with blind players: our evidence
+comes from a simulated driver and blindfolded sighted team members. Before the copilot is given to a
+child it should be tried with blind players and their families, with an adult present and the
+volume kept moderate for headphone use. We do not distribute the ROM: each of us used a legally owned copy, with our
+supervisor's approval. The character voice clips imitate a commercial character and are not
+published.
+
+\section*{Appendix: use of AI tools}
+We used two AI coding assistants, Claude Code (Anthropic) and Codex (OpenAI), and one generative
+media service:
+\begin{itemize}
+\item \emph{Code}: writing, refactoring and testing code from our specifications, for example the
+freeze script, fixes to the guidance policy and the closed-loop figure. Every change went through a
+pull request reviewed by a teammate, with the test suite passing.
+\item \emph{Experiments and analysis}: running experiments we designed and summarising their
+results (closed-loop runs, the per-track gap, the significance tests), which we checked against the
+saved result files.
+\item \emph{Writing}: drafting and editing the README, the documentation, pull-request reviews and
+parts of this report. We checked every number against the results and rewrote where needed.
+\item \emph{Media}: Mario's voice clips were generated with fish.audio from lines we wrote.
+\end{itemize}
+The project idea, the experimental design (split, baselines, metrics, closed-loop protocol), the
+data collection (every human run was driven by us), the decisions (such as keeping
+\texttt{m2-final} and evaluating the test tracks once) and the conclusions are ours. We take
+responsibility for all the content of this report and the repository.
 
 \bibliographystyle{IEEEtran}
 \begin{thebibliography}{9}
