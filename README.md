@@ -49,6 +49,13 @@ With the copilot reading a camera that films the screen instead of the emulator 
 .venv/bin/python scripts/live.py --checkpoint path/to/model.pt --camera "<iPhone name> Camera"
 ```
 
+For a guided setup (photo with retake, corners with a magnifier, live match meter), add `--camera-wizard`; `scripts/camera_setup.py --fake` tries the setup screen without a phone:
+
+```bash
+.venv/bin/python scripts/live.py --checkpoint path/to/model.pt --camera "<iPhone name> Camera" --camera-wizard
+.venv/bin/python scripts/camera_setup.py --fake                                         # no phone needed
+```
+
 ## Recording gameplay
 
 ```bash
