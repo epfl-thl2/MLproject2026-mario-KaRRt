@@ -59,8 +59,10 @@ from blindfolded races of our own.
 but its input is a grid read from RAM, not pixels. TensorKart~\cite{tensorkart} learns Mario Kart~64
 steering from screenshots by behaviour cloning, and notes that similar screens map to different
 human actions. We therefore predict properties of the road, which are the same whoever drives,
-rather than the player's buttons. \todo{one sentence on game accessibility / audio games for blind
-players, with a citation}
+rather than the player's buttons. Games for blind players usually rely on audio built into the
+game~\cite{yuan2011}. Closest to us, the RAD~\cite{rad} lets blind players race with a sound
+for the car's position on the road and a warning of upcoming turns, but it is part of the game;
+our copilot instead reads an unmodified game from its screen.
 
 % ---------------------------------------------------------------------------------------------
 \section{Data and labels}
@@ -333,9 +335,11 @@ the code or published.
 
 \bibliographystyle{IEEEtran}
 \begin{thebibliography}{9}
-\bibitem{mariflow} SethBling, ``MariFlow: self-driving Mario Kart with recurrent neural network,'' 2017. \todo{URL}
-\bibitem{tensorkart} K. Hughes, ``TensorKart: self-driving Mario Kart with TensorFlow,'' 2017. \todo{URL}
+\bibitem{mariflow} SethBling, ``MariFlow: self-driving Mario Kart with recurrent neural network,'' 2017. \url{https://www.youtube.com/watch?v=Ipi40cb_RsI}
+\bibitem{tensorkart} K. Hughes, ``TensorKart: self-driving Mario Kart with TensorFlow,'' 2017. \url{https://github.com/kevinhughes27/TensorKart}
 \bibitem{stableretro} Farama Foundation, ``Stable-Retro,'' \url{https://github.com/Farama-Foundation/stable-retro}.
+\bibitem{yuan2011} B. Yuan, E. Folmer, and F. C. Harris, ``Game accessibility: a survey,'' \emph{Universal Access in the Information Society}, vol.~10, no.~1, pp.~81--100, 2011.
+\bibitem{rad} B. A. Smith and S. K. Nayar, ``The RAD: making racing games equivalently accessible to people who are blind,'' in \emph{Proc. CHI}, 2018. \url{https://www.cs.columbia.edu/~brian/projects/rad.html}
 \end{thebibliography}
 
 \end{document}
