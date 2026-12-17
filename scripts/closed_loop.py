@@ -80,7 +80,9 @@ def agreement(model_p, oracle_p, lateral_offset):
     return out
 
 
-def run_episode(track, condition, seed, seconds, predictor=None):
+def run_episode(track, condition, seed, seconds, predictor=None, trace=None):
+    """One episode; returns its result row. ``trace``: a dict that receives the physics map, the
+    kart position (tiles) at every racing frame and every message with its position (figures)."""
     if condition in MODEL and predictor is None:
         raise ValueError(f"condition {condition!r} needs an exported model (--model)")
     env = make_env(state=f"{track}.TimeTrial")
@@ -111,6 +113,8 @@ def run_episode(track, condition, seed, seconds, predictor=None):
     for f in range(n_frames):
         t = f / 60
         lab = oracle.update(info)
+        if trace is not None and info["game_mode"] == GAME_MODE_RACE:
+            trace.setdefault("xy", []).append((t, *oracle.prev_xy, bool(lab["wrong_way"])))
         if policy is not None and f % POLICY_EVERY == 0:
             p = OracleLabeler.perception(lab, t)
             if condition in MODEL:
@@ -122,6 +126,8 @@ def run_episode(track, condition, seed, seconds, predictor=None):
             msg = policy.step(p)
             if msg:
                 driver.hear(msg)
+                if trace is not None:
+                    trace.setdefault("messages", []).append((t, *oracle.prev_xy, msg.token.name, msg.modality))
         btns = driver.buttons(info) if condition == "autopilot" else driver.buttons(t, f)
         obs, _, _, _, info = env.step(action(env, *btns))
         if info["game_mode"] != GAME_MODE_RACE:
@@ -140,6 +146,8 @@ def run_episode(track, condition, seed, seconds, predictor=None):
             laps = lap
             lap_frames.append(f - lap_start)
             lap_start = f
+    if trace is not None:
+        trace["physics_map"] = phys
     env.close()
     minutes = max(moving, 1) / 3600
     msgs = policy.log if policy else []
