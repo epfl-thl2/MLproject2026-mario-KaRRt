@@ -229,12 +229,10 @@ better in 54 of 66 paired runs, sign test $p<10^{-8}$) but stays below perfect p
 more than half (57\,\%) of the gain the oracle obtains. Tones help both the oracle (+0.09) and the
 model (+0.06): a beep lasts 0.1\,s against about 1\,s for a spoken word, and since the simulated
 driver acts only once a message ends, this gain holds under that assumption.
-The model's guidance also leaves the driver going the wrong way more often (30\,\% vs 18\,\% of
-the time with tones).
+With the model the driver also goes the wrong way more often (30 vs 18\,\% of the time).
 
 \textbf{Where the model loses.} Per track, the gap between model and perfect guidance (with
-tones) ranges from none (Choco Island~1, Donut Plains~2 and Ghost Valley~2, where the model does
-as well or slightly better) to half a lap (Mario Circuit~1 and Bowser Castle~1: 0.47 vs 0.99 and
+tones) ranges from none (Choco Island~1, Donut Plains~2, Ghost Valley~2) to half a lap (Mario Circuit~1 and Bowser Castle~1: 0.47 vs 0.99 and
 0.24 vs 0.75). Two differences explain most of it. First, the model announces turns late: few
 advance warnings (0.2--4 per minute, against 3--5 for the oracle), and 2--4 times as many turn-now
 cues, because its predicted turn flickers. Second, the driver goes the wrong way more often with the model (up to 50\,\% of the time
@@ -286,32 +284,29 @@ with perfect guidance it completes more than a lap. Over 6 seeds: 0.07, 0.47 and
 \Cref{fig:closed} shows one run of each on Mario Circuit~1.
 
 \textbf{The live copilot.} The copilot runs at 60\,fps on a laptop (one prediction: 1\,ms on CPU),
-from the emulator frames or from a phone used as a webcam, set up by a helper on a guided screen. In
-camera mode the race events, the kart's speed and wrong way still come from the game's memory, as do
+from the emulator frames or from a phone used as a webcam. In camera mode the race events, the kart's speed and wrong way still come from the game's memory, as do
 the steering ticks below unless taken from the model. Following our supervisor's advice, every cue
-is a clip in Mario's voice (English or Swedish), and a cue with a side plays in that ear only.
-\todo{demo video link}
+is a clip in Mario's voice (English or Swedish), and a cue with a side plays in that ear only (demo videos:~\cite{demo}).
 
 \textbf{Sound design for a blind player.} Playing blindfolded showed that words are too slow for
 steering corrections, so the live copilot can replace them with \emph{ticks}, like a parking sensor,
 in the ear of the side to steer to, faster the further the kart points from the line, and a
-\emph{hum} on the road's side when off it (live only, not evaluated with the model). Logged key
-presses showed the player reacting 0.55\,s after a tick and letting go 0.9\,s after the last, so the
-ticks now count the ones not yet acted on. A simulated driver reacting 0.45--0.65\,s late is then off
+\emph{hum} on the road's side when off it (live only, not evaluated with the model). The player reacts
+0.55\,s after a tick and lets go 0.9\,s after the last (logged key presses), so the ticks now count
+those not yet acted on. A simulated driver reacting 0.45--0.65\,s late is then off
 the road 28\,\% of the time instead of 50\,\%, but with the player's own timings only 45\,\% instead
 of 53\,\%, and a live race showed no gain (46 vs 44\,\%). These options are off by default, so the
 policy evaluated above is unchanged.
 
 \textbf{Blindfolded races.} Team members finished every 5-lap race blindfolded with these sounds,
 in 125--243\,s (114\,s with eyes open on Donut Plains~1), but off the road 44--53\,\% of the time
-against 7\,\%. All cues came from the game's memory, so this tests the sound design, not the model,
-and it is a pilot: sighted adults who know the tracks, one race per condition.
+against 7\,\%. The ticks, the hum and ``wrong way'' came from the game's memory, so this tests the
+sound design, not the model (whose turn calls were used in the demo race). It is a pilot: sighted adults who know the tracks, one race per condition.
 
 % ---------------------------------------------------------------------------------------------
 \section{Discussion and limitations}
-Our question gets a split answer: on a track with a known visual theme, guidance learned from
-pixels gets the simulated driver around (81\,\% of the oracle's gain on Mario Circuit~2), on a new
-theme it does not. On training tracks useful guidance does not require perfect perception, but a
+Our question gets a split answer: guidance learned from pixels gets the simulated driver around a
+new track with a known visual theme (81\,\% of the oracle's gain), not one with a new theme. On training tracks useful guidance does not require perfect perception, but a
 gap to the oracle remains, mostly from late turn announcements and slow recovery after a mistake.
 \textbf{Main lesson.} The closed-loop gap follows the model's wrong-way errors, not its turn
 accuracy, and on ice false wrong-way alarms made the guidance worse than none. F1@16, the metric we
@@ -352,6 +347,7 @@ supervisor's approval. The character voice clips imitate a commercial character 
 \bibitem{stableretro} Farama Foundation, ``Stable-Retro,'' \url{https://github.com/Farama-Foundation/stable-retro}.
 \bibitem{yuan2011} B. Yuan, E. Folmer, and F. C. Harris, ``Game accessibility: a survey,'' \emph{Universal Access in the Information Society}, vol.~10, no.~1, pp.~81--100, 2011.
 \bibitem{rad} B. A. Smith and S. K. Nayar, ``The RAD: making racing games equivalently accessible to people who are blind,'' in \emph{Proc. CHI}, 2018. \url{https://www.cs.columbia.edu/~brian/projects/rad.html}
+\bibitem{demo} Demo videos (Google Drive): setup, \url{https://drive.google.com/file/d/1A2qr7RfkNRruxfuPMLqNHW8WYGSNvk9u/view}; race, \url{https://drive.google.com/file/d/11OHV2HqCa8O13VTRKpe7GFs1CBIteI8B/view}.
 \end{thebibliography}
 
 \end{document}
