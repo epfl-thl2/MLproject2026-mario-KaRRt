@@ -120,7 +120,8 @@ The input is the top half of the screen (the driver's view; the bottom half is a
 heads-up display masked, average-pooled to $56\times128$. We compare a constant baseline (M0,
 majority class, which macro-F1 scores at 0.13), a small CNN on one frame (M1: four stride-2 convolution blocks, global pooling,
 0.25\,M parameters), the same CNN on four stacked frames (M2, which sees motion), a CNN encoder
-followed by a GRU over 8 frames (M3), and a frozen ImageNet ResNet-18 with a trained head (M4).
+followed by a GRU over 8 frames (M3), and a frozen ImageNet ResNet-18~\cite{resnet} with a trained head (M4), all in
+PyTorch~\cite{pytorch}.
 All targets are heads on one shared encoder, trained jointly (cross-entropy with inverse-frequency
 class weights for the turn classes, binary cross-entropy for warning and wrong way, smooth-L1 losses for
 the regressions, such as the turn angles and the bearing to the line). Training uses AdamW (learning rate $10^{-3}$, weight decay $10^{-4}$), a cosine
@@ -383,6 +384,8 @@ responsibility for all the content of this report and the repository.
 \bibitem{yuan2011} B. Yuan, E. Folmer, and F. C. Harris, ``Game accessibility: a survey,'' \emph{Universal Access in the Information Society}, vol.~10, no.~1, pp.~81--100, 2011.
 \bibitem{rad} B. A. Smith and S. K. Nayar, ``The RAD: making racing games equivalently accessible to people who are blind,'' in \emph{Proc. CHI}, 2018. \url{https://www.cs.columbia.edu/~brian/projects/rad.html}
 \bibitem{demo} Demo videos (Google Drive): setup, \url{https://drive.google.com/file/d/1A2qr7RfkNRruxfuPMLqNHW8WYGSNvk9u/view}; race, \url{https://drive.google.com/file/d/11OHV2HqCa8O13VTRKpe7GFs1CBIteI8B/view}.
+\bibitem{resnet} K. He, X. Zhang, S. Ren, and J. Sun, ``Deep residual learning for image recognition,'' in \emph{Proc. CVPR}, 2016.
+\bibitem{pytorch} A. Paszke \emph{et al.}, ``PyTorch: an imperative style, high-performance deep learning library,'' in \emph{Proc. NeurIPS}, 2019.
 \end{thebibliography}
 
 \end{document}
