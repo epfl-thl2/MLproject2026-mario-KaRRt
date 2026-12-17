@@ -24,6 +24,7 @@ time). Needs --checkpoint (the turns come from the model).
 import argparse
 import json
 from dataclasses import replace
+from datetime import datetime
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -36,13 +37,17 @@ import numpy as np
 import pygame
 
 from smk.camera import MATCH_OK, ScreenWarp, check_corners, screen_match
+from smk.anticipate import REACTION, Anticipator
 from smk.controls import KEYMAP, SCALE
 from smk.dataset import DEFAULT_STRIDE
 from smk.env import GAME_MODE_RACE, action, list_states, make_env, physics_map
-from smk.guidance import MIN_GAP, GuidancePolicy, Message, TONE_SPEC, speech_duration
+from smk.guidance import (MIN_GAP, RIGHT, SHARP_RIGHT, STRAIGHT, TONE_SPEC, GuidancePolicy, Message, road_turn,
+                          speech_duration)
 from smk.oracle import OracleLabeler
 from smk.reference import Reference
-from smk.speech import AUDIO_RATE, FINISH, GO, LAP_CUES, load_speech, speech_command
+from smk.steer_tone import (ANTICIPATING, LEVELS as TONE_LEVELS, TICK_DUCK, RoadSound, SteeringTone, hum_samples,
+                            tick_samples)
+from smk.speech import AUDIO_RATE, COUNTDOWN, FINISH, GO, LAP_CUES, load_speech, speech_command
 from smk.track import POS_PER_TILE
 
 FPS = 60
@@ -55,6 +60,7 @@ MOVING_SPEED = 2.0           # tiles/s, as the oracle's ``moving``
 NOW_LEAD = 1.3               # s: speech + reaction (smk.guidance: NOW from 32 tiles at full speed)
 START_PHASE_OFFSET = 0x3A
 COUNTDOWN_PHASE, GO_PHASE = 4, 6
+RACE_TIMER_OFFSET = 0x146    # 16 bits, counts frames up to 0 at GO (checked on 4 tracks, Dec 16)
 FIRST_LAP = 128
 TIME_TRIAL_FINISHED_LAP = FIRST_LAP + len(LAP_CUES) + 1
 # White pixels in the native 6 x 11 HUD numerals, packed leftmost pixel first.
@@ -342,13 +348,23 @@ class SessionLog:
     PERCEPTION = ("turn_class_8", "turn_class_16", "turn_class_32", "warning_p", "wrong_way_p",
                   "road_margin", "steer_angle", "moving")
     TRUTH = ("turn_class_8", "turn_class_16", "turn_class_32", "wrong_way", "heading_error", "steer_to_line_8",
+             "steer_needed_8", "lateral_offset",
              "road_margin", "speed", "next_turn_dist", "next_turn_dir", "next_turn_angle", "in_turn", "time_to_turn",
              "turn_warning", "s")
 
-    def __init__(self, state, checkpoint, corners):
-        self.meta = {"state": state, "checkpoint": str(checkpoint),
+    def __init__(self, state, checkpoint, corners, **settings):
+        self.meta = {**settings, "state": state, "checkpoint": str(checkpoint),
                      "corners": None if corners is None else np.asarray(corners).tolist()}
         self.rows = defaultdict(list)
+        self.ticks = []                                  # (t, level) of the steering tone
+        self.keys = []                                   # (t, game buttons held, e.g. "B+LEFT") when they change
+        self.hum = []                                    # (t, volume, + right / - left) when the off-road hum changes
+
+    def press(self, t, pressed):
+        """The game buttons held at this emulator frame (smk.controls.KEYMAP, no other key)."""
+        held = "+".join(sorted(pressed))
+        if not self.keys or self.keys[-1][1] != held:
+            self.keys.append((t, held))
 
     def step(self, t, frame, game, seen, perception, truth, now_horizon):
         r = self.rows
@@ -367,12 +383,21 @@ class SessionLog:
         if not self.rows:
             return
         path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists():                                # keep the previous run: session_<its time>.npz
+            stamp = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y%m%d-%H%M%S")
+            path.rename(path.with_name(f"{path.stem}_{stamp}{path.suffix}"))
         arrays = {k: np.asarray(v) for k, v in self.rows.items()}
         np.savez_compressed(path, **arrays, meta=json.dumps(self.meta),
                             msg_t=np.array([m.t for m in messages], float),
                             msg_name=np.array([m.token.name for m in messages], str),
                             msg_modality=np.array([m.modality for m in messages], str),
-                            msg_duration=np.array([m.duration for m in messages], float))
+                            msg_duration=np.array([m.duration for m in messages], float),
+                            tone_t=np.array([x[0] for x in self.ticks], float),
+                            tone_level=np.array([x[1] for x in self.ticks], int),
+                            key_t=np.array([x[0] for x in self.keys], float),
+                            key_held=np.array([x[1] for x in self.keys], str),
+                            hum_t=np.array([x[0] for x in self.hum], float),
+                            hum_volume=np.array([x[1] for x in self.hum], float))
         print(f"camera debug: {path} ({len(self.rows['t'])} model steps, {len(messages)} messages); "
               f"analyze with scripts/analyze_live.py {path}", flush=True)
 
@@ -398,6 +423,99 @@ def synthesize_time(text, piper_model):
             return path.read_bytes()
         except (OSError, subprocess.SubprocessError):
             return None
+
+
+def countdown_cue(ram):
+    """The countdown word to say at this frame of the start phase ("Three!" 3 s before GO, then "Two!",
+    "One!"), or None."""
+    left = -int.from_bytes(bytes(int(b) for b in ram[RACE_TIMER_OFFSET:RACE_TIMER_OFFSET + 2]), "little") % 0x10000
+    return COUNTDOWN[3 - left // FPS] if left % FPS == 0 and 1 <= left // FPS <= 3 else None
+
+
+def game_turn(game):
+    """The turn (rad, + = right) back to the line and along the road, from the game's labels
+    (smk.guidance.road_turn): steering ticks, off-road hum side, the way back to the road."""
+    return road_turn(float(game["steer_needed_8"]), float(game["lateral_offset"]))
+
+
+TURN_SOON = 4.0         # s: a game turn starting within this counts as "ahead" for the spoken calls
+
+
+def game_turn_sides(game):
+    """Sides (-1 left, +1 right) of the game's turns here, within 32 tiles or TURN_SOON s ahead: checks
+    the model's "turn ahead" calls (13 of 86 matched no turn in the live runs of Dec 16)."""
+    classes = [int(game[f"turn_class_{d}"]) for d in (8, 16, 32)]
+    sides = {1 if c in (RIGHT, SHARP_RIGHT) else -1 for c in classes if c != STRAIGHT}
+    if float(game["next_turn_dist"]) < TURN_SOON * max(float(game["speed"]), MOVING_SPEED):
+        sides.add(int(game["next_turn_dir"]))
+    return tuple(sorted(sides))
+
+
+CALL_AHEAD = 2.0        # s before a turn "left / right turn ahead" is said: ~0.9 s of speech, then the reaction
+CALL_ANGLE = np.deg2rad(30)     # turns gentler than this are not called
+
+
+def game_turn_ahead(game):
+    """(side, angle) of the game's next turn when it is time to call it, else (0, 0.0). From the map, as
+    the model gave no call at about half the turns (live runs, Dec 16)."""
+    dist, angle = float(game["next_turn_dist"]), float(game["next_turn_angle"])
+    if 0 < dist < CALL_AHEAD * max(float(game["speed"]), MOVING_SPEED) and abs(angle) >= CALL_ANGLE:
+        return int(game["next_turn_dir"]), angle
+    return 0, 0.0
+
+
+def game_wrong_way(game, speed):
+    """The game's wrong way: facing back (> 120 deg), or its RAM "turned around" flag while moving and
+    facing more than 90 deg off. The flag alone was wrong in the live runs of Dec 16: standing, it stays
+    set (a stuck kart got "Wrong way!" then "Back on track" every 0.8 s for 95 s), and it came on with
+    the kart 3-65 deg off the road's direction."""
+    off = abs(float(game["heading_error"]))
+    return off > np.deg2rad(120) or (bool(game["wrong_way"]) and speed > MOVING_SPEED and off > np.deg2rad(90))
+
+
+def audio_busy(speech_process):
+    """A word (channel 0, or a ``say`` process) or a turn beep (channel 1) is playing."""
+    return (pygame.mixer.get_init() is not None
+            and (pygame.mixer.Channel(0).get_busy() or pygame.mixer.Channel(1).get_busy())) \
+        or (speech_process is not None and speech_process.poll() is None)
+
+
+def road_hum_volume(road, policy, game, speech_process):
+    """--steer-tone, off the road: (left, right) volume of the hum (smk.steer_tone.RoadSound), from
+    the game's road margin (the track's tile map) and bearing; (0, 0) when not racing (``game``
+    None), on the road, or going the wrong way (the ticks give the turn back). Lower while
+    a word or a turn beep plays."""
+    if game is None:
+        return road.update(None, None)
+    backwards = policy.turning_back or abs(float(game["heading_error"])) > np.deg2rad(120)
+    return road.update(float(game["road_margin"]), game_turn(game), quiet=backwards, duck=audio_busy(speech_process))
+
+
+def steer_tone_tick(source, tone, policy, t, game, model_bearing, model_backwards, speed, speech_process,
+                    anticipator=None):
+    """--steer-tone: (level of the steering tick to play now or None, ducked). The turn from
+    ``source`` ("game": back to the line and along the road, game_turn; "model": its steer_to_line_8
+    head), from the game while guiding back to the road or turning back (the model only guesses there).
+    Quiet before the kart first moves; later it keeps ticking, stuck or facing the wrong way: always
+    toward the road. (A side fixed at the start of the turn back, from the heading alone, was often
+    the longer way round: 107 ticks in 3 live runs, Dec 16.) The model's bearing is quiet when it sees the wrong
+    way. While a word or a turn beep plays it ticks softer (``ducked``), so the player hears how hard to
+    turn meanwhile. With ``anticipator`` (smk.anticipate) the game's turn is the one still needed once the
+    player has reacted to the ticks already played."""
+    use_game = game is not None and (source == "game" or policy.guiding_to_road or policy.turning_back)
+    if use_game:
+        bearing = game_turn(game) if anticipator is None else anticipator.turn(t, game)
+    else:
+        bearing = model_bearing
+    if speed is None:
+        speed = float(game["speed"]) if game is not None else MOVING_SPEED + 1    # model only: assume moving
+    backwards = not use_game and (model_backwards if game is None
+                                  else abs(float(game["heading_error"])) > np.deg2rad(120))
+    waiting = speed <= MOVING_SPEED and not policy.started
+    tick = tone.update(t, bearing, quiet=waiting or backwards)
+    if tick and anticipator is not None:
+        anticipator.ticked(t, tick, tone.interval(tick))
+    return tick, audio_busy(speech_process)
 
 
 def save_demo(path, video, cues, frames):
@@ -446,10 +564,11 @@ def run(args):
         try:
             truth_ref = Reference.load(args.state.removesuffix(".TimeTrial"))
         except FileNotFoundError:
-            print(f"camera: no reference line for {args.state}: wrong way from the model, no turn-back guidance",
+            print(f"camera: no reference line for {args.state}: wrong way from the model, "
+                  "no turn-back guidance",
                   flush=True)
     try:
-        sounds, tones = {}, {}
+        sounds, tones, ticks, hum = {}, {}, {}, None
         if not args.mute:
             pygame.mixer.init(frequency=AUDIO_RATE, size=-16, channels=2, buffer=256, allowedchanges=0)
             if args.voice_dir is not None and not args.voice_dir.is_dir():
@@ -457,6 +576,10 @@ def run(args):
             sounds = load_speech(args.piper_model, args.tones, args.voice_dir)
             if args.tones:
                 tones = {name: make_tone(*spec) for name, spec in TONE_SPEC.items()}
+            if args.steer_tone:
+                ticks = {lv: pygame.mixer.Sound(buffer=tick_samples(lv, AUDIO_RATE).tobytes())
+                         for lv in range(-TONE_LEVELS, TONE_LEVELS + 1) if lv}
+                hum = pygame.mixer.Sound(buffer=hum_samples(AUDIO_RATE).tobytes())
         if args.demo:
             if not sounds and not args.mute:
                 raise ValueError("demo audio requires working speech clips; try --piper-model")
@@ -474,11 +597,19 @@ def run(args):
             kart_speed = KartSpeed()
             if args.camera_debug:
                 save_camera_debug(args.camera_debug / "registration.png", [(obs, warp(camera.read()[0]))])
-                session = SessionLog(args.state, args.checkpoint, warp.corners)
+                session = SessionLog(args.state, args.checkpoint, warp.corners,
+                                     reaction=args.reaction if args.steer_tone == "game" else None)
             pygame.display.set_caption(f"SMK voice copilot | {args.state} | camera")
         oracle = None
         policy = GuidancePolicy(tones=args.tones, enable_fun=False, fewer_cues=args.fewer_cues,
-                                coach=args.coach)
+                                coach=args.coach, steer_tone=bool(args.steer_tone))
+        anticipating = args.steer_tone == "game"
+        steer_tone = SteeringTone(**(ANTICIPATING if anticipating else {})) if args.steer_tone else None
+        anticipator = None
+        racing = False
+        road_sound, hum_volume = RoadSound(), (0.0, 0.0)
+        game_now = None                                  # the game's labels this frame (oracle or camera truth)
+        model_bearing, model_backwards = None, False     # the model's, at its last step
         previous_phase = None
         go_frame = None
         finish_frame = None
@@ -503,21 +634,25 @@ def run(args):
                 timings["emulator"].append(perf_counter() - begin)
 
                 message = None
+                racing = False
                 phase = int(env.unwrapped.get_ram()[START_PHASE_OFFSET])
                 t = perf_counter() - started
                 if info["game_mode"] == GAME_MODE_RACE and phase == COUNTDOWN_PHASE:
                     time_text = time_clip = None
+                    count = countdown_cue(env.unwrapped.get_ram())
+                    if count is not None:
+                        message = Message(count, t, speech_duration(count))
                 if (info["game_mode"] == GAME_MODE_RACE
                         and previous_phase == COUNTDOWN_PHASE and phase == GO_PHASE):
                     go_frame = frames
                     finish_frame = None
                     completed_laps = 0
                     pending_lap = None
-                    oracle = truth = None
+                    oracle = truth = anticipator = None
                     if predictor:
                         predictor.reset()
-                    policy = GuidancePolicy(tones=args.tones, enable_fun=False,
-                                            fewer_cues=args.fewer_cues, coach=args.coach, log=policy.log)
+                    policy = GuidancePolicy(tones=args.tones, enable_fun=False, fewer_cues=args.fewer_cues,
+                                            coach=args.coach, steer_tone=bool(args.steer_tone), log=policy.log)
                     message = Message(GO, t, speech_duration(GO))
                 if info["game_mode"] == GAME_MODE_RACE and finish_frame is None:
                     lap = info["lap_raw"] - FIRST_LAP
@@ -535,6 +670,9 @@ def run(args):
 
                 if (info["game_mode"] == GAME_MODE_RACE and phase == GO_PHASE
                         and go_frame is not None and finish_frame is None and message is None):
+                    racing = True
+                    if session is not None:
+                        session.press(t, pressed)
                     begin = perf_counter()
                     if ref is not None:
                         if oracle is None:
@@ -545,6 +683,9 @@ def run(args):
                         if truth is None:
                             truth = OracleLabeler(truth_ref, physics_map(env))
                         true_labels = truth.update(info)
+                    game_now = true_labels if truth is not None else (labels if ref is not None else None)
+                    if anticipator is None and game_now is not None:
+                        anticipator = Anticipator(truth_ref if truth is not None else ref, args.reaction / 1000)
                     if frames % DEFAULT_STRIDE == 0:
                         begin = perf_counter()
                         t = begin - started
@@ -563,12 +704,17 @@ def run(args):
                             policy.now_horizon = now_horizon(speed)
                             perception = predictor.perception(seen, t, moving=speed > MOVING_SPEED)
                             guided = perception if truth is None else replace(   # wrong way from the game
-                                perception, wrong_way_p=float(true_labels["wrong_way"]),
-                                track_heading=-float(true_labels["heading_error"]))
+                                perception, wrong_way_p=float(game_wrong_way(true_labels, speed)),
+                                track_heading=-float(true_labels["heading_error"]),
+                                game_road_margin=float(true_labels["road_margin"]),     # off the road / stuck:
+                                game_line_bearing=game_turn(true_labels),               # the way back (coach)
+                                game_turn_sides=game_turn_sides(true_labels),
+                                game_turn_ahead=game_turn_ahead(true_labels) if anticipating else None)
                         else:
                             perception = predictor.perception(seen, t) if predictor else oracle.perception(labels, t)
                             guided = perception
                         predicted = perf_counter()
+                        model_bearing, model_backwards = perception.steer_angle, guided.wrong_way_p > 0.5
                         message = policy.step(guided)
                         issued = perf_counter()
                         timings["model" if predictor else "oracle adapter"].append(predicted - model_start)
@@ -609,6 +755,32 @@ def run(args):
                             demo_cues[0].append((frames, b""))
                         speech_process = subprocess.Popen(["say", message.token.text])
                     timings["message to audio dispatch"].append(perf_counter() - issued)
+                if steer_tone is not None and racing:
+                    tick, ducked = steer_tone_tick(args.steer_tone, steer_tone, policy, t, game_now, model_bearing,
+                                                   model_backwards, speed if camera else None, speech_process,
+                                                   anticipator if anticipating else None)
+                    if tick:
+                        if ticks:
+                            pygame.mixer.Channel(2).play(ticks[tick])
+                            pygame.mixer.Channel(2).set_volume(TICK_DUCK if ducked else 1.0)
+                            if demo_stream:
+                                demo_cues[2].append((frames, ticks[tick].get_raw()))
+                        if session is not None:
+                            session.ticks.append((t, tick))
+                if steer_tone is not None:                      # off the road: the hum, every frame
+                    volume = road_hum_volume(road_sound, policy, game_now if racing else None, speech_process)
+                    if volume != hum_volume:
+                        if hum is not None:
+                            channel = pygame.mixer.Channel(3)
+                            if volume == (0.0, 0.0):
+                                channel.stop()
+                            else:
+                                if not channel.get_busy():
+                                    channel.play(hum, loops=-1)
+                                channel.set_volume(*volume)
+                        if session is not None:
+                            session.hum.append((t, volume[1] - volume[0]))
+                        hum_volume = volume
 
                 if finish_frame is not None and frames == finish_frame + 12:
                     # The HUD clock can tick once more after the fifth lap counter advances.
@@ -621,8 +793,9 @@ def run(args):
                         unit = "minute" if minutes == 1 else "minutes"
                         minutes_text = f"{minutes} {unit}, " if minutes else ""
                         fraction = " ".join(f"{hundredths:02}")
-                        time_text = f"Your time was {minutes_text}{seconds} point {fraction} seconds."
-                        if not args.mute and sounds:
+                        if args.voice_dir is None:       # else it would be the only line not in that voice
+                            time_text = f"Your time was {minutes_text}{seconds} point {fraction} seconds."
+                        if time_text and not args.mute and sounds:
                             if time_worker is None:
                                 time_worker = ThreadPoolExecutor(max_workers=1)
                             time_clip = time_worker.submit(synthesize_time, time_text, args.piper_model)
@@ -724,7 +897,23 @@ def main():
     parser.add_argument("--camera-debug", type=Path, metavar="DIR",
                         help="save what the model sees from the camera: registration.png, one image per "
                              "wrong-way warning (last 4 model inputs, emulator | camera) and wrong_way.csv")
+    parser.add_argument("--steer-tone", nargs="?", const="game", choices=("game", "model"),
+                        help="continuous stereo steering tone (smk/steer_tone.py): ticks from the side to "
+                             "steer to, faster and higher the further off the line, silent on it; replaces "
+                             "the correction beeps and, with --coach, most steering words. "
+                             "Bearing from the game (default; with --camera, or "
+                             "without --checkpoint) or from the model's steer_to_line_8 head")
+    parser.add_argument("--reaction", type=float, default=1000 * REACTION, metavar="MS",
+                        help="--steer-tone game: your time from a tick to the key (default %(default).0f); the ticks "
+                             "count on it, and on the ticks you have not reacted to yet (smk/anticipate.py)")
     args = parser.parse_args()
+    if not 0 <= args.reaction <= 1000:
+        parser.error("--reaction must be between 0 and 1000 ms")
+    if args.steer_tone == "game" and args.checkpoint and not args.camera:
+        parser.error("--steer-tone game needs --camera or no --checkpoint (the game's labels); "
+                     "use --steer-tone model")
+    if args.steer_tone == "model" and not args.checkpoint:
+        parser.error("--steer-tone model needs --checkpoint")
     if args.camera_debug and not args.camera:
         parser.error("--camera-debug needs --camera")
     if args.camera == "list":

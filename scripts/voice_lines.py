@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from smk.guidance import TONE_SPEC  # noqa: E402
 
 ALWAYS_TONE = {n for n in TONE_SPEC if not n.endswith("_NOW")}   # with --tones
-from smk.speech import CLIP_SUFFIXES, cue_lines, find_clip  # noqa: E402
+from smk.speech import CLIP_SUFFIXES, STAND_INS, cue_lines, find_clip  # noqa: E402
 
 
 def check(voice_dir: Path) -> tuple[list[str], list[str], list[str]]:
@@ -50,7 +50,8 @@ def main() -> None:
         print(f"{len(present)} / {len(lines)} cues have a clip")
         if missing:
             print("synthesized instead (no clip): " + ", ".join(
-                n + (" (tone with --tones)" if n in ALWAYS_TONE else "") for n in missing))
+                n + (" (tone with --tones)" if n in ALWAYS_TONE else
+                     f" (plays {STAND_INS[n]} instead)" if STAND_INS.get(n) in present else "") for n in missing))
         if unknown:
             print("files matching no cue (check the spelling): " + ", ".join(unknown))
         return

@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from smk.blind_driver import BlindDriver
-from smk.guidance import LEFT, RIGHT, STRAIGHT, TOKENS, GuidancePolicy, Message, Perception
+from smk.guidance import LEFT, RIGHT, STRAIGHT, TOKENS, GuidancePolicy, Message, Perception, road_turn
 
 
 def run_policy(frames, dt=1 / 15, **kw):
@@ -277,3 +277,142 @@ def test_coach_skips_a_turn_cue_the_model_contradicts():
     # the turn further ahead (8-tile class straight): the bearing only says where the kart is now
     ahead = [frame(c32=RIGHT, steer_angle=-0.7, steer_side=-1)] * 20
     assert "RIGHT_NOW" in run_policy(ahead, tones=True, coach=True)
+
+
+def test_coach_no_enough_while_the_model_still_sees_the_turn():
+    # live run, Dec 16: "Left!", "Enough left." mid-turn (the kart lined up with the line ahead), "Left!" again
+    turn = [frame(c32=LEFT, steer_angle=-0.1, steer_side=-1)] * 5
+    steered = [frame(c8=LEFT, c16=LEFT, c32=LEFT, steer_angle=-0.5, steer_side=-1)] * 10
+    lined_up = [frame(c8=LEFT, c16=LEFT, c32=LEFT, steer_angle=0.0)] * 15
+    said = run_policy(turn + steered + lined_up, tones=True, coach=True)
+    assert "ENOUGH_LEFT" not in said and said.count("LEFT_NOW") == 1
+    over = [frame(steer_angle=0.0)] * 15
+    assert "ENOUGH_LEFT" in run_policy(turn + steered + over, tones=True, coach=True)
+
+
+def road(margin, bearing, moving=True, **kw):
+    return frame(game_road_margin=margin, game_line_bearing=bearing, moving=moving, steer_angle=0.0, **kw)
+
+
+def test_coach_guides_back_to_the_road_from_the_game():
+    on = [road(3.0, 0.0)] * 15
+    off = [road(-8.0, 1.2, c32=LEFT, c16=LEFT, c8=LEFT)] * 40    # the model's turn guess off the road: ignored
+    aimed = [road(-6.0, 0.1)] * 10
+    back = [road(2.0, 0.1)] * 15
+    said = run_policy(on + off + aimed + back, tones=True, coach=True)
+    assert said[0] == "ROAD_RIGHT" and "BACK_RIGHT" in said and "LEFT_NOW" not in said
+    assert said.index("STRAIGHT") < said.index("BACK_ON_ROAD")
+    # 1-4 tiles out (the game's road leaves out the borders, driven at speed): nothing
+    assert "ROAD_RIGHT" not in run_policy(on + [road(-2.0, 1.2)] * 40, tones=True, coach=True)
+    # back on the road but pointing away from it: no "On the road." yet, a beep instead
+    said = run_policy(on + off + [road(2.0, -1.0)] * 30, tones=True, coach=True)
+    assert "BACK_ON_ROAD" not in said and "BACK_LEFT" in said and said.count("ROAD_LEFT") == 0
+
+
+def test_coach_guides_when_stuck():
+    said = run_policy([road(3.0, 0.0)] * 10 + [road(3.0, -0.9, moving=False)] * 40, tones=True, coach=True)
+    assert said and said[0] == "ROAD_LEFT"
+    # standing at the start is not stuck
+    assert run_policy([road(3.0, -0.9, moving=False)] * 60, tones=True, coach=True) == []
+
+
+def test_coach_skips_a_turn_cue_against_the_game_bearing():
+    # live run, Dec 16: "Hard right!" with the line ahead 70-120 deg to the left
+    against = [frame(c32=RIGHT, c16=RIGHT, game_road_margin=3.0, game_line_bearing=-1.2, steer_angle=0.0)] * 20
+    assert not any(n.endswith("RIGHT_NOW") for n in run_policy(against, tones=True, coach=True))
+    along = [frame(c32=RIGHT, c16=RIGHT, game_road_margin=3.0, game_line_bearing=0.2, steer_angle=0.0)] * 20
+    assert "RIGHT_NOW" in run_policy(along, tones=True, coach=True)
+
+
+def test_steer_tone_replaces_the_correction_beeps():
+    off_line = [frame(steer_angle=0.8, steer_side=1)] * 30
+    off_road = [frame(margin=-2.0, steer_angle=0.8, steer_side=1)] * 30
+    assert "NUDGE_RIGHT" in run_policy(off_line, tones=True) and "BACK_RIGHT" in run_policy(off_road, tones=True)
+    assert run_policy(off_line + off_road, tones=True, steer_tone=True) == []
+    # guiding back to the road: the ticks and the hum only
+    said = run_policy([road(3.0, 0.0)] * 10 + [road(-8.0, 1.2)] * 60, tones=True, coach=True, steer_tone=True)
+    assert said == []
+
+
+def test_steer_tone_back_to_the_road_then_on_track():
+    on, off = [road(3.0, 0.0)] * 10, [road(-8.0, 1.2)] * 20
+    aimed, other_side, back = [road(-6.0, 0.1)] * 10, [road(-6.0, -1.0)] * 20, [road(2.0, 0.1)] * 20
+    said = run_policy(on + off + aimed + other_side + back + [frame(c32=LEFT, game_road_margin=3.0,
+                                                                     game_line_bearing=0.0, steer_angle=0.0)] * 5,
+                      tones=True, coach=True, steer_tone=True)
+    assert said == ["ON_TRACK"]              # nothing said on the way back
+
+
+def test_road_turn_hard_toward_the_road_then_a_little_back():
+    import math
+    assert abs(road_turn(0.0, 3.0) - -math.atan2(3, 8)) < 1e-9      # near the line: the bearing to it
+    far = road_turn(0.0, 17.0)                                      # 17 tiles right of the line
+    assert abs(far - -0.79) < 1e-9                                  # 45 deg left, not 90
+    # heading in at 45 deg, getting closer: the turn eases from 0 to a little right, never a swing
+    turns = [road_turn(0.79, off) for off in (17, 8, 4, 2, 1, 0)]
+    assert turns == sorted(turns) and turns[0] == 0 and 0 < turns[-1] <= 0.79
+    assert road_turn(3.0, -10.0) < 0                                # wraps past 180 deg
+
+
+def test_coach_turn_back_not_restarted_facing_along_the_track():
+    # live run, Dec 16: the game's flag set while standing, facing 17 deg off: no loop of turn back / on track
+    stuck = [frame(wrong=1.0, track_heading=-0.3, moving=False)] * 60
+    assert run_policy(stuck, tones=True, coach=True) == []
+
+
+def test_coach_enough_from_the_game_bearing():
+    # live run, Dec 16: "Enough left" with the road 100 deg further left (the model's bearing)
+    turn = [frame(c32=LEFT, steer_angle=0.0, game_road_margin=3.0, game_line_bearing=-0.2)] * 5
+    steered = [frame(c32=LEFT, steer_angle=0.0, game_road_margin=3.0, game_line_bearing=-0.6)] * 10
+    model_says_lined_up = [frame(steer_angle=0.0, game_road_margin=3.0, game_line_bearing=-1.5)] * 15
+    assert "ENOUGH_LEFT" not in run_policy(turn + steered + model_says_lined_up, tones=True, coach=True)
+    lined_up = [frame(steer_angle=-1.5, game_road_margin=3.0, game_line_bearing=0.0)] * 15
+    assert "ENOUGH_LEFT" in run_policy(turn + steered + lined_up, tones=True, coach=True)
+
+
+def test_coach_first_turn_said_at_the_start():
+    standing = [frame(c8=LEFT, c16=LEFT, c32=LEFT, moving=False)] * 20
+    assert run_policy(standing, tones=True, coach=True) == ["LEFT_NOW"]
+    assert run_policy(standing, tones=True) == []
+
+
+def test_steer_tone_says_on_track_after_a_recovery_and_now_and_then():
+    good = [road(3.0, 0.0)]
+    said = run_policy(good * 10 + [road(-8.0, 1.2)] * 30 + good * 45, tones=True, coach=True, steer_tone=True)
+    assert said == ["ON_TRACK"]                            # back on the road: once, within 3 s
+    assert run_policy(good * 60, tones=True, coach=True, steer_tone=True) == []            # 4 s: too soon
+    assert run_policy(good * 15 * 20, tones=True, coach=True, steer_tone=True) == ["ON_TRACK"] * 2   # 20 s
+    assert run_policy([road(3.0, 0.5)] * 300, tones=True, coach=True, steer_tone=True) == []   # ticking
+
+
+def test_steer_tone_calls_a_turn_ahead_once_without_slow_down_or_left():
+    on = dict(game_road_margin=3.0, steer_angle=0.0, game_line_bearing=0.0)
+    ahead = frame(c16=LEFT, warn=1.0, next_turn_dir=-1, next_turn_angle=-2.0, **on)      # a sharp one
+    turning, straight = frame(c32=LEFT, c16=LEFT, **{**on, "game_line_bearing": -0.9}), frame(**on)
+
+    def said(frames):
+        return run_policy(frames, tones=True, coach=True, steer_tone=True)
+    assert said([ahead] * 10 + [turning] * 60) == ["LEFT_SOON"]
+    assert said([ahead] * 10 + [turning] * 30 + [straight] * 20 + [ahead] * 10) == ["LEFT_SOON"] * 2   # next turn
+    assert said([turning] * 20) == ["LEFT_SOON"]                                        # no warning before it
+    assert said([{**ahead, "game_turn_sides": (1,)}] * 20) == []                        # the game: only a right turn
+    assert said([{**ahead, "game_turn_sides": ()}] * 20) == []                          # the game: straight
+    assert said([{**ahead, "game_line_bearing": 0.4}] * 20) == []                       # the ticks say right
+
+
+def test_steer_tone_wrong_way_said_once_the_ticks_do_the_rest():
+    back, ahead = frame(wrong=1.0, track_heading=2.8), frame(track_heading=0.1, steer_angle=0.5)
+    said = run_policy([back] * 30 + [ahead] * 10 + [back] * 30, tones=True, coach=True, steer_tone=True)
+    assert said == ["WRONG_WAY", "BACK_ON_TRACK"]          # no side beeps, not again within 8 s
+
+
+def test_steer_tone_back_on_track_after_wrong_way():
+    def at(heading, margin, wrong=0.0):
+        return frame(wrong=wrong, track_heading=heading, game_road_margin=margin, game_line_bearing=heading)
+    back, grass, road_ = at(2.8, 3.0, 1.0), at(0.1, -6.0), at(0.1, 3.0)
+
+    def said(frames):
+        return run_policy(frames, tones=True, coach=True, steer_tone=True)
+    assert said([back] * 60 + [grass] * 30) == ["WRONG_WAY"]                           # facing ahead, still on grass
+    assert said([back] * 60 + [grass] * 30 + [road_] * 30) == ["WRONG_WAY", "BACK_ON_TRACK"]   # once
+    assert "BACK_ON_TRACK" not in said([grass] * 30 + [road_] * 30)                    # no wrong way before

@@ -17,6 +17,8 @@ turn without a cue is put down to one cause:
   more urgent message, coach spacing);
 - wrong side: the cue named the other direction;
 - while going the wrong way: the kart entered the turn driving backwards, where no turn cue is due.
+
+It also says whether the arrow keys were tapped or held, and how soon they followed the steering ticks.
 """
 from __future__ import annotations
 
@@ -37,6 +39,7 @@ BEFORE, AFTER = 4.0, 0.5   # s: a turn's cue or detection counts from BEFORE s b
                            # previous turn, if later) to AFTER s into it
 MERGE = 1.0            # s: turn entries closer than this, same side, are one turn
 CHAIN = 3.0            # s: a same-side turn this soon after the previous one is not announced again
+HOLD = 0.35            # s: an arrow down longer than this is held, not tapped
 PERSIST = 2            # steps: a detection must last this long, as in the policy
 
 
@@ -138,6 +141,55 @@ def explain_turns(s, game_cls):
     return rows
 
 
+def steering_presses(key_t, key_held, end):
+    """[(start, end, side)] of every press of the left (-1) or right (+1) arrow, in order."""
+    presses = []
+    for name, d in (("LEFT", -1), ("RIGHT", 1)):
+        since = None
+        for t, held in zip(key_t, key_held):
+            down = name in str(held).split("+")
+            if down and since is None:
+                since = t
+            elif not down and since is not None:
+                presses.append((float(since), float(t), d))
+                since = None
+        if since is not None:
+            presses.append((float(since), float(end), d))
+    return sorted(presses)
+
+
+def key_reactions(presses, tone_t, tone_level, pause=0.7, within=1.5):
+    """Seconds from the first tick on a side (after the other side, or ``pause`` s of silence) to the
+    arrow on that side, and from the last tick on a side to letting that arrow go. A press already
+    down at the first tick, or not down at the last one, is left out."""
+    sides = np.sign(tone_level)
+    start, stop = [], []
+    for i, (t, d) in enumerate(zip(tone_t, sides)):
+        if i == 0 or sides[i - 1] != d or t - tone_t[i - 1] > pause:
+            if not any(a <= t < b for a, b, s in presses if s == d):
+                start += [a - t for a, b, s in presses if s == d and t < a <= t + within][:1]
+        if i == len(sides) - 1 or sides[i + 1] != d or tone_t[i + 1] - t > pause:
+            stop += [b - t for a, b, s in presses if s == d and a <= t < b][:1]
+    return start, stop
+
+
+def report_keys(s):
+    """Do the arrows tap or hold, and how soon do they follow the steering ticks (--steer-tone)?"""
+    if "key_t" not in s or not len(s["key_t"]):
+        return                                           # a session from before the keys were logged
+    presses = steering_presses(s["key_t"], s["key_held"], s["t"][-1])
+    if not presses:
+        print("\nsteering keys: no left or right arrow pressed")
+        return
+    length = np.array([b - a for a, b, _ in presses])
+    print(f"\nsteering keys: {len(presses)} presses, median {np.median(length):.2f} s, "
+          f"{np.mean(length > HOLD):.0%} held longer than {HOLD} s")
+    for text, seconds in zip(("first tick on a side -> arrow pressed", "last tick on a side -> arrow released"),
+                             key_reactions(presses, s["tone_t"], s["tone_level"]) if "tone_t" in s else ()):
+        if seconds:
+            print(f"  {text}: median {np.median(seconds):.2f} s ({len(seconds)} times)")
+
+
 def report(path: Path, checkpoint=None, list_turns=False):
     with np.load(path) as z:
         s = {k: z[k] for k in z.files}
@@ -174,6 +226,7 @@ def report(path: Path, checkpoint=None, list_turns=False):
         really = np.mean(s["true_wrong_way"][at] > 0)
         print(f"\nwrong-way warnings: {wrong.sum()}, really going the wrong way at {really:.0%} of them")
 
+    report_keys(s)
     rows = explain_turns(s, game_cls)
     outcomes = Counter(r[2] for r in rows)
     print(f"\n{len(rows)} turns: " + ", ".join(f"{k} {v}" for k, v in outcomes.most_common()))
