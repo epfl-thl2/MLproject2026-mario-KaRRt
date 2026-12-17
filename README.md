@@ -25,7 +25,7 @@ The model runs in about 1 ms per frame on a laptop CPU, from the emulator's fram
 
 | | |
 |---|---|
-| **The setup**: a phone filming the screen, headphones, no screen for the player | *video to come* |
+| **The setup**: a phone, propped on the desk, films the laptop screen. A helper runs the guided setup screen (`--camera-wizard`: photo, then clicking the 4 corners of the game picture), and the race starts with the copilot reading the game from the camera. The video is silent. | [video (33 s)](https://drive.google.com/file/d/1A2qr7RfkNRruxfuPMLqNHW8WYGSNvk9u/view) |
 | **A race with the copilot**: a blindfolded player on Mario Circuit 1, guided by Mario's voice and stereo tones, including a recovery back onto the track. The turn and steering cues came from the model, not from the game's memory (a few cues, like the race events, always come from the game: see section 4.2). The cues played in the player's earphones, so the video is silent. | [video (37 s)](https://drive.google.com/file/d/11OHV2HqCa8O13VTRKpe7GFs1CBIteI8B/view) |
 
 ---
