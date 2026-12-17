@@ -1,20 +1,31 @@
 """Turn a phone clip of the screen into a test run: registered, time-aligned, with the run's labels.
 
-    .venv/bin/python scripts/align_camera.py data/raw/rihab/MarioCircuit1.TimeTrial/20261208-150000.npz \\
+    .venv/bin/python scripts/align_camera.py data/camera/source/rihab/MarioCircuit1.TimeTrial/20261208-150000.npz \\
         ~/Movies/mc1_phone.mov
+    # a run still in data/raw is moved to data/camera/source/ first (see "Source run" below):
+    .venv/bin/python scripts/align_camera.py data/raw/rihab/MarioCircuit1.TimeTrial/20261208-150000.npz \\
+        ~/Movies/mc1_phone.mov --move-source
     # the corners are clicked on a frame of the clip (top-left, top-right, bottom-right, bottom-left)
     # and printed; pass them back to redo a clip without clicking:
     ... --corners 412,188 1503,201 1490,1131 398,1112
     ... --take lamp        # a second clip of the same run (another light / angle)
 
 The run must have labels (make_labels.py). The clip is the phone filming the monitor while the
-run was recorded with record.py (60 fps, exposure and focus locked). Steps (smk/camera.py):
+run was recorded with record.py (60 fps, exposure and focus locked).
+
+Source run: the filmed run is a test run, so it must never be trained on. It is read from
+data/camera/source/<player>/<state>/ (its labels stay in data/labels/), outside data/raw: there,
+rerender.py would give it frames and training would pick it up, and the camera evaluation would
+then score clean frames of a run the model trained on. A run given from data/raw is refused,
+or moved to data/camera/source/ with --move-source; a copy of it left in data/raw is refused too.
+
+Steps (smk/camera.py):
 
 1. Screen registration: the 4 clicked corners give a homography; every phone frame is warped to
    the 256 x 224 screen (box-filtered). Nothing but the screen is cropped.
 2. Time alignment: small grayscale thumbnails of the warped phone frames vs the replayed
    emulator frames (what never changes removed, normalised per frame against auto-exposure).
-   Every 2 s window of the clip is matched against the whole run: the emulator does not run at
+   Every 1 s window of the clip is matched against the whole run: the emulator does not run at
    exactly 60 fps while recording, so the windows give a piecewise-linear map phone time ->
    emulator frame, checked frame by frame. Each emulator frame kept by --stride gets its nearest
    phone frame; frames where the nearby phone frames (+-0.5 s) match more than --max-offset frames
@@ -45,6 +56,7 @@ from smk.dataset import DEFAULT_STRIDE, LABEL_DIR, RAW_DIR, REPO
 from smk.recording import replay
 
 CAMERA_DIR = REPO / "data" / "camera"
+SOURCE_DIR = CAMERA_DIR / "source"     # filmed runs: never in data/raw, so never trained on
 CHECK_DIR = REPO / "runs" / "camera"
 SCREEN_TOP = 112                      # rows kept in frames_s<stride>.npz (rerender.py)
 CHECK_EVERY = EMU_FPS                 # full replayed frames kept for the check images (1 s)
@@ -121,6 +133,36 @@ def crop_box(corners: np.ndarray, shape, margin: int = 2) -> tuple[int, int, int
     x1 = min(w, int(np.ceil(corners[:, 0].max())) + margin)
     y1 = min(h, int(np.ceil(corners[:, 1].max())) + margin)
     return int(x0), int(y0), x1 - int(x0), y1 - int(y0)
+
+
+# --------------------------------------------------------------------------- source run
+
+def source_run(episode: Path, move: bool, raw_dir: Path = RAW_DIR, source_dir: Path = SOURCE_DIR) -> Path:
+    """The filmed run's episode, outside ``raw_dir``: one given from ``raw_dir`` is moved to
+    ``source_dir``/<player>/<state>/ (with its .json and any re-rendered frames) if ``move``, else
+    refused. Also refused while a run of that name is in ``raw_dir`` (it would be trained on)."""
+    episode, raw_dir = episode.resolve(), raw_dir.resolve()
+    if not episode.exists():
+        raise SystemExit(f"{episode}: no such run")
+    state = episode.parent.name
+    if episode.is_relative_to(raw_dir):
+        if not move:
+            raise SystemExit(f"{episode} is in {raw_dir}, where it would be trained on: pass --move-source to "
+                             f"move it to {source_dir}/<player>/<state>/ first")
+        player = episode.parent.parent.name
+        target = source_dir / player / state
+        target.mkdir(parents=True, exist_ok=True)
+        for f in sorted(episode.parent.glob(f"{episode.stem}.*")):     # .npz, .json, .frames_s*.npz
+            if (target / f.name).exists():
+                raise SystemExit(f"{target / f.name} exists: remove the copy in {raw_dir} by hand")
+            f.rename(target / f.name)
+            print(f"moved {f} -> {target / f.name}")
+        episode = target / episode.name
+    copies = sorted(raw_dir.glob(f"*/{state}/{episode.stem}.npz"))
+    if copies:
+        raise SystemExit(f"{episode.stem} is also in {raw_dir} ({copies[0]}), where it would be trained on: "
+                         f"remove it there (or use --move-source on it)")
+    return episode
 
 
 # --------------------------------------------------------------------------- output
@@ -203,7 +245,9 @@ def save_checks(check_dir: Path, points: dict, clean: dict, phone: dict, phone_t
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("episode", type=Path, help="recorded run, data/raw/<player>/<state>/<run>.npz")
+    p.add_argument("episode", type=Path, help="filmed run, data/camera/source/<player>/<state>/<run>.npz")
+    p.add_argument("--move-source", action="store_true",
+                   help="the run is still in data/raw: move it to data/camera/source/ first, so it is never trained on")
     p.add_argument("video", type=Path, help="phone clip of the screen during that run")
     p.add_argument("--corners", nargs=4, metavar="X,Y",
                    help="screen corners in the clip (top-left, top-right, bottom-right, bottom-left); "
@@ -222,16 +266,15 @@ def main() -> None:
     p.add_argument("--force", action="store_true", help="overwrite an existing output run")
     args = p.parse_args()
 
-    episode = args.episode.resolve()
-    player, state = episode.parent.relative_to(RAW_DIR.resolve()).parts \
-        if episode.is_relative_to(RAW_DIR.resolve()) else (episode.parent.parent.name, episode.parent.name)
+    if not args.video.exists():
+        raise SystemExit(f"{args.video}: no such clip")
+    episode = source_run(args.episode, args.move_source)
+    player, state = episode.parent.parent.name, episode.parent.name
     stem = episode.stem
     name = f"{stem}-{args.take}" if args.take else stem
     labels = LABEL_DIR / player / state / f"{stem}.labels.npz"
     if not labels.exists():
         raise SystemExit(f"no labels for this run ({labels}): run make_labels.py first")
-    if not args.video.exists():
-        raise SystemExit(f"{args.video}: no such clip")
     phone_out = args.out / "raw" / "phone" / state / f"{name}.frames_s{args.stride}.npz"
     if phone_out.exists() and not args.force:
         raise SystemExit(f"{phone_out} exists (--force to redo it, --take for another clip)")
@@ -326,7 +369,8 @@ def main() -> None:
               "check": {k: v for k, v in check.items() if k not in ("offsets", "scores", "distinct", "local_offset")},
               "dropped_off_map": int(off_map.sum()),
               "windows": alignment.windows, "tolerance": args.tolerance,
-              "max_time_error": float(np.abs(error).max()), "source_player": player, "source_run": stem}
+              "max_time_error": float(np.abs(error).max()), "source_player": player, "source_run": stem,
+              "source": str(episode.relative_to(REPO)) if episode.is_relative_to(REPO) else str(episode)}
     for out_player, frames, extra in (
             ("phone", frames_phone, {"phone_frame": phone_j, "time_error": error.astype(np.float32)}),
             ("clean", frames_clean, {})):

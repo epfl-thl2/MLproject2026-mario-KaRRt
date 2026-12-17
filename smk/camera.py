@@ -12,7 +12,7 @@ it shows. Two steps, both here without the emulator or OpenCV (scripts/align_cam
                          map layout), normalised per frame so the phone's auto-exposure drops out.
                          The emulator does not run at exactly 60 fps while recording (record.py is
                          paced by pygame: 1.7 % slow on the first real clip) and the phone has a
-                         variable frame rate, so there is no single offset: every 2 s window of the
+                         variable frame rate, so there is no single offset: every 1 s window of the
                          clip is matched against the whole run, and the window matches give a
                          piecewise-linear map phone time -> emulator frame. Every phone frame is then
                          checked against the emulator frames around its mapped frame.
